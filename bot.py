@@ -192,6 +192,198 @@ async def cleanup_expired_map_requests(app):
 
         await asyncio.sleep(30)
 
+# ================= АВТОМАТИЧНИЙ ПОШУК ВАКАНСІЇ =================
+
+async def auto_detect_vacancy_location(
+    request_id,
+    chat_id,
+    message_id
+):
+    try:
+        # Даємо автору 45 секунд на редагування оголошення
+        await asyncio.sleep(45)
+
+        now = datetime.utcnow().isoformat()
+
+        # Перевіряємо, чи запит ще існує,
+        # і чи не поставили мітку вручну
+        with sqlite3.connect(MAP_DB) as db:
+            db.row_factory = sqlite3.Row
+
+            pending = db.execute("""
+                SELECT *
+                FROM pending_map_requests
+                WHERE request_id = ?
+                  AND chat_id = ?
+                  AND message_id = ?
+                  AND expires_at > ?
+            """, (
+                request_id,
+                chat_id,
+                message_id,
+                now
+            )).fetchone()
+
+            if not pending:
+                print(
+                    "AUTO LOCATION: запит уже використаний або минув"
+                )
+                return
+
+            existing = db.execute("""
+                SELECT id
+                FROM vacancy_markers
+                WHERE chat_id = ?
+                  AND message_id = ?
+                  AND expires_at > ?
+                LIMIT 1
+            """, (
+                chat_id,
+                message_id,
+                now
+            )).fetchone()
+
+            if existing:
+                print(
+                    "AUTO LOCATION: мітка вже існує",
+                    existing["id"]
+                )
+                return
+
+            announcement_text = pending["text"]
+            user_id = pending["user_id"]
+            button_message_id = pending["button_message_id"]
+
+        # Не додаємо автоматично вакансію,
+        # якщо в тексті вже є ознаки закриття
+        if CLOSED_VACANCY_RE.search(announcement_text or ""):
+            print("AUTO LOCATION: вакансія закрита")
+            return
+
+        # Шукаємо координати
+        location = await find_location_in_announcement(
+            announcement_text
+        )
+
+        if not location:
+            print("AUTO LOCATION: точне місце не знайдено")
+            return
+
+        # Повторно перевіряємо запит перед записом
+        now = datetime.utcnow()
+        created = now
+        expires = now + timedelta(hours=12)
+
+        with sqlite3.connect(MAP_DB) as db:
+            db.row_factory = sqlite3.Row
+
+            pending = db.execute("""
+                SELECT *
+                FROM pending_map_requests
+                WHERE request_id = ?
+                  AND chat_id = ?
+                  AND message_id = ?
+                  AND expires_at > ?
+            """, (
+                request_id,
+                chat_id,
+                message_id,
+                now.isoformat()
+            )).fetchone()
+
+            if not pending:
+                print(
+                    "AUTO LOCATION: ручний запит уже використано"
+                )
+                return
+
+            existing = db.execute("""
+                SELECT id
+                FROM vacancy_markers
+                WHERE chat_id = ?
+                  AND message_id = ?
+                  AND expires_at > ?
+                LIMIT 1
+            """, (
+                chat_id,
+                message_id,
+                now.isoformat()
+            )).fetchone()
+
+            if existing:
+                print(
+                    "AUTO LOCATION: мітка вже створена",
+                    existing["id"]
+                )
+                return
+
+            # Записуємо автоматичну мітку
+            cursor = db.execute("""
+                INSERT INTO vacancy_markers
+                (
+                    user_id, chat_id, message_id, text,
+                    latitude, longitude, label,
+                    created_at, expires_at,
+                    button_message_id, is_closed
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            """, (
+                user_id,
+                chat_id,
+                message_id,
+                pending["text"],
+                location["latitude"],
+                location["longitude"],
+                location["name"],
+                created.isoformat(),
+                expires.isoformat(),
+                button_message_id
+            ))
+
+            marker_id = cursor.lastrowid
+
+            db.execute("""
+                DELETE FROM pending_map_requests
+                WHERE request_id = ?
+            """, (request_id,))
+
+        # Замінюємо кнопку ручного додавання
+        # на кнопку перегляду вакансії на карті
+        if map_bot and button_message_id:
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "🗺 Переглянути оголошення на карті",
+                    url=(
+                        "https://t.me/PartTimeJobHub_bot_bot"
+                        f"?startapp=marker_{marker_id}"
+                    )
+                )
+            ]])
+
+            try:
+                await map_bot.edit_message_reply_markup(
+                    chat_id=chat_id,
+                    message_id=button_message_id,
+                    reply_markup=keyboard
+                )
+            except Exception as error:
+                print("AUTO MAP BUTTON ERROR:", error)
+
+        print(
+            f"AUTO LOCATION SAVED: {marker_id} | "
+            f"{location['name']} | "
+            f"{location['latitude']}, {location['longitude']}"
+        )
+
+    except asyncio.CancelledError:
+        raise
+
+    except Exception as error:
+        print(
+            "AUTO LOCATION ERROR:",
+            repr(error)
+        )
+
 # ================= КНОПКА ДОДАВАННЯ МІТКИ =================
 
 async def add_pin_button(update, context):
@@ -256,6 +448,16 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
+        # Автоматичний пошук місця через 45 секунд
+        create_background_task(
+            auto_detect_vacancy_location(
+                request_id,
+                msg.chat_id,
+                msg.message_id
+            )
+        )
+
+        # Видалення запиту після завершення 5 хвилин
         asyncio.create_task(
             expire_map_request(
                 context,
@@ -1080,6 +1282,7 @@ CLOSED_VACANCY_RE = re.compile(
     re.IGNORECASE
 )
 
+# ================= ОНОВЛЕННЯ ВАКАНСІЇ ПІСЛЯ РЕДАГУВАННЯ =================
 
 async def handle_edited_vacancy(update, context):
     msg = update.edited_message
@@ -1098,6 +1301,23 @@ async def handle_edited_vacancy(update, context):
     with sqlite3.connect(MAP_DB) as db:
         db.row_factory = sqlite3.Row
 
+        # ----- ОНОВЛЮЄМО ТЕКСТ ОЧІКУЮЧОГО ЗАПИТУ -----
+
+        db.execute("""
+            UPDATE pending_map_requests
+            SET text = ?
+            WHERE chat_id = ?
+              AND message_id = ?
+              AND expires_at > ?
+        """, (
+            new_text,
+            msg.chat_id,
+            msg.message_id,
+            now
+        ))
+
+        # ----- ШУКАЄМО ВЖЕ СТВОРЕНУ МІТКУ -----
+
         marker = db.execute("""
             SELECT id, button_message_id, text, is_closed
             FROM vacancy_markers
@@ -1111,12 +1331,21 @@ async def handle_edited_vacancy(update, context):
             now
         )).fetchone()
 
+        # Якщо мітки ще немає, залишаємо оновлений текст
+        # для майбутньої автоматичної перевірки.
         if not marker:
+            print(
+                f"MAP PENDING TEXT UPDATED: {msg.message_id}"
+            )
             return
+
+        # ----- ПЕРЕВІРКА ЗАКРИТТЯ ВАКАНСІЇ -----
 
         old_signals = [
             item.casefold()
-            for item in CLOSED_VACANCY_RE.findall(marker["text"] or "")
+            for item in CLOSED_VACANCY_RE.findall(
+                marker["text"] or ""
+            )
         ]
 
         new_signals = [
@@ -1171,7 +1400,6 @@ async def handle_edited_vacancy(update, context):
                 except Exception as error:
                     print("MAP BUTTON DELETE ERROR:", error)
 
-                # Запам'ятовуємо, що повідомлення видалене
                 with sqlite3.connect(MAP_DB) as db:
                     db.execute("""
                         UPDATE vacancy_markers
@@ -1181,17 +1409,18 @@ async def handle_edited_vacancy(update, context):
 
         else:
 
-            # Створюємо кнопку переходу на карту
             keyboard = InlineKeyboardMarkup([[
                 InlineKeyboardButton(
                     "🗺 Переглянути оголошення на карті",
-                    url=f"https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{marker['id']}"
+                    url=(
+                        "https://t.me/PartTimeJobHub_bot_bot"
+                        f"?startapp=marker_{marker['id']}"
+                    )
                 )
             ]])
 
             if button_message_id:
 
-                # Якщо повідомлення ще існує — оновлюємо кнопку
                 await map_bot.edit_message_reply_markup(
                     chat_id=msg.chat_id,
                     message_id=button_message_id,
@@ -1200,15 +1429,12 @@ async def handle_edited_vacancy(update, context):
 
             else:
 
-                # Якщо вакансію відкрили повторно —
-                # створюємо нове повідомлення бота під оголошенням
                 sent = await msg.reply_text(
                     "🟢 PartTimeJobHub",
                     reply_markup=keyboard,
                     disable_notification=True
                 )
 
-                # Зберігаємо ID нового повідомлення
                 with sqlite3.connect(MAP_DB) as db:
                     db.execute("""
                         UPDATE vacancy_markers
@@ -1292,56 +1518,146 @@ async def daily_scheduler(app):
 
 async def find_location_in_announcement(text):
     """
-    Шукає адресу або назву місця в оголошенні.
-    Поки тільки повертає координати, нічого не записує в базу.
+    Шукає адреси, вулиці, торгові центри
+    та населені пункти Києва і Київської області.
+    Поки тільки повертає координати.
     """
 
     if not text:
         return None
 
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"https?://\S+", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
-
-    # Шукаємо в тексті назви вулиць, адреси та населених пунктів.
-    patterns = [
-        r"(?:вул(?:иця)?\.?|вулиці|просп(?:ект)?\.?|бульвар|провулок|пл(?:оща)?\.?)\s*"
-        r"[А-ЯІЇЄҐа-яіїєґ0-9'’\-\s]+?(?=,|;|\.|$|\s{2,})",
-
-        r"(?:ТЦ|ТРЦ|ТК|торгов(?:ий|ельний) центр)\s*"
-        r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-\s]+?(?=,|;|\.|$)",
-
-        r"\b(?:Київ|Ірпінь|Буча|Бровари|Бориспіль|Вишневе|"
-        r"Гостомель|Вишгород|Обухів|Боярка|Васильків)\b"
-    ]
+    clean_text = re.sub(r"<[^>]+>", " ", text)
+    clean_text = re.sub(r"https?://\S+", " ", clean_text)
+    clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
     candidates = []
 
+    def add_candidate(value):
+        value = value.strip(" ,.;:-")
+
+        if value and not any(
+            value.casefold() == item.casefold()
+            for item in candidates
+        ):
+            candidates.append(value)
+
+    # 1. Відомі торгові центри
+    if re.search(
+        r"\b(?:р[іи]вер\s*мол|river\s*mall)\b",
+        clean_text,
+        re.IGNORECASE
+    ):
+        add_candidate("River Mall, Київ")
+
+    # 2. Назви вулиць із номером будинку,
+    # навіть якщо немає слова "вулиця"
+    street_matches = re.findall(
+        r"\b([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
+        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,2})"
+        r"\s+(\d{1,3}(?:/\d{1,3})?(?:-\w+)?)\b",
+        clean_text
+    )
+
+    excluded_words = (
+        "грн", "зарплата", "оплата", "ставка",
+        "годин", "год", "років", "роки", "вік",
+        "телефон", "досвід", "людей", "працівників"
+    )
+
+    for street, number in street_matches:
+        candidate = f"{street} {number}"
+
+        if any(
+            word in candidate.casefold()
+            for word in excluded_words
+        ):
+            continue
+
+        add_candidate(candidate)
+
+    # 3. Вулиці та проспекти зі словами-підказками
+    patterns = [
+        r"(?:вул(?:иця)?\.?|вулиці|просп(?:ект)?\.?|"
+        r"бульвар|провулок|пл(?:оща)?\.?)\s*"
+        r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-/ ]+?"
+        r"(?=,|;|\.|$)",
+
+        r"(?:ТЦ|ТРЦ|ТК|торгов(?:ий|ельний) центр)\s*"
+        r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-/ ]+?"
+        r"(?=,|;|\.|$)"
+    ]
+
     for pattern in patterns:
-        matches = re.findall(pattern, text, flags=re.IGNORECASE)
+        matches = re.findall(
+            pattern,
+            clean_text,
+            flags=re.IGNORECASE
+        )
 
         for match in matches:
-            candidate = match.strip(" ,.;:-")
+            add_candidate(match)
 
-            if candidate and candidate not in candidates:
-                candidates.append(candidate)
+    # 4. Відомі населені пункти
+    settlements = [
+        "Київ",
+        "Ірпінь",
+        "Буча",
+        "Бровари",
+        "Бориспіль",
+        "Вишневе",
+        "Гостомель",
+        "Вишгород",
+        "Обухів",
+        "Боярка",
+        "Васильків"
+    ]
 
-    # Якщо нічого схожого на адресу не знайдено — пропускаємо.
+    for settlement in settlements:
+        if re.search(
+            rf"\b{re.escape(settlement)}\b",
+            clean_text,
+            re.IGNORECASE
+        ):
+            add_candidate(settlement)
+
     if not candidates:
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
 
-    # Перевіряємо знайдені назви через OpenStreetMap.
-    for candidate in candidates:
-        query = f"{candidate}, Київська область, Україна"
+           # 5. Перевірка кандидатів через OpenStreetMap
+    async with aiohttp.ClientSession() as session:
 
-        try:
-            async with aiohttp.ClientSession() as session:
+        for candidate in candidates[:3]:
+
+            # Не ставимо мітку в центрі населеного пункту,
+            # якщо в оголошенні немає конкретної адреси
+            if candidate.casefold() in [
+                "київ",
+                "ірпінь",
+                "буча",
+                "бровари",
+                "бориспіль",
+                "вишневе",
+                "гостомель",
+                "вишгород",
+                "обухів",
+                "боярка",
+                "васильків"
+            ]:
+                continue
+
+            if candidate.casefold().startswith("river mall"):
+                query = f"{candidate}, Україна"
+            else:
+                query = f"{candidate}, Київська область, Україна"
+
+            try:
                 async with session.get(
                     "https://nominatim.openstreetmap.org/search",
                     params={
                         "q": query,
                         "format": "jsonv2",
+                        "addressdetails": 1,
                         "limit": 3,
                         "countrycodes": "ua"
                     },
@@ -1365,7 +1681,7 @@ async def find_location_in_announcement(text):
                         lat = float(item["lat"])
                         lon = float(item["lon"])
 
-                        # Межі Києва та області.
+                        # Межі Києва та Київської області
                         if not (49.15 <= lat <= 51.85):
                             continue
 
@@ -1375,6 +1691,7 @@ async def find_location_in_announcement(text):
                         print(
                             "AUTO LOCATION FOUND:",
                             candidate,
+                            item.get("display_name"),
                             lat,
                             lon
                         )
@@ -1385,11 +1702,18 @@ async def find_location_in_announcement(text):
                             "longitude": lon
                         }
 
-        except Exception as error:
-            print("AUTO LOCATION SEARCH ERROR:", repr(error))
+            except Exception as error:
+                print(
+                    "AUTO LOCATION SEARCH ERROR:",
+                    repr(error)
+                )
+
+            await asyncio.sleep(1)
 
     print("AUTO LOCATION: координати не знайдено")
     return None
+
+# ================= ЗМІННІ КАРТИ =================
 
 map_runner = None
 map_bot = None
@@ -1404,6 +1728,8 @@ def create_background_task(coro):
     return task
 
 
+# ================= ЗАПУСК БОТА =================
+
 async def post_init(app):
     global map_runner, map_bot
 
@@ -1416,6 +1742,9 @@ async def post_init(app):
     create_background_task(daily_scheduler(app))
     create_background_task(expire_vacancy_buttons(app))
     create_background_task(cleanup_expired_map_requests(app))
+
+
+# ================= ЗУПИНКА БОТА =================
 
 async def post_shutdown(app):
     global map_runner, map_bot
