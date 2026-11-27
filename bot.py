@@ -13,6 +13,7 @@ from telegram.ext import (
     CallbackQueryHandler,
     filters,
 )
+import aiohttp
 import inspect
 import os
 import html
@@ -1287,6 +1288,108 @@ async def daily_scheduler(app):
         await asyncio.sleep((next_time - now_kiev).total_seconds())
         await send_daily_message(app.bot)
 
+# ================= ПОШУК МІСЦЯ В ОГОЛОШЕННІ =================
+
+async def find_location_in_announcement(text):
+    """
+    Шукає адресу або назву місця в оголошенні.
+    Поки тільки повертає координати, нічого не записує в базу.
+    """
+
+    if not text:
+        return None
+
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+
+    # Шукаємо в тексті назви вулиць, адреси та населених пунктів.
+    patterns = [
+        r"(?:вул(?:иця)?\.?|вулиці|просп(?:ект)?\.?|бульвар|провулок|пл(?:оща)?\.?)\s*"
+        r"[А-ЯІЇЄҐа-яіїєґ0-9'’\-\s]+?(?=,|;|\.|$|\s{2,})",
+
+        r"(?:ТЦ|ТРЦ|ТК|торгов(?:ий|ельний) центр)\s*"
+        r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-\s]+?(?=,|;|\.|$)",
+
+        r"\b(?:Київ|Ірпінь|Буча|Бровари|Бориспіль|Вишневе|"
+        r"Гостомель|Вишгород|Обухів|Боярка|Васильків)\b"
+    ]
+
+    candidates = []
+
+    for pattern in patterns:
+        matches = re.findall(pattern, text, flags=re.IGNORECASE)
+
+        for match in matches:
+            candidate = match.strip(" ,.;:-")
+
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+
+    # Якщо нічого схожого на адресу не знайдено — пропускаємо.
+    if not candidates:
+        print("AUTO LOCATION: місце в оголошенні не знайдено")
+        return None
+
+    # Перевіряємо знайдені назви через OpenStreetMap.
+    for candidate in candidates:
+        query = f"{candidate}, Київська область, Україна"
+
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": query,
+                        "format": "jsonv2",
+                        "limit": 3,
+                        "countrycodes": "ua"
+                    },
+                    headers={
+                        "User-Agent": "PartTimeJobHubBot/1.0"
+                    },
+                    timeout=aiohttp.ClientTimeout(total=10)
+                ) as response:
+
+                    if response.status != 200:
+                        continue
+
+                    results = await response.json()
+
+                    for item in results:
+                        address = item.get("address", {})
+
+                        if address.get("country_code") != "ua":
+                            continue
+
+                        lat = float(item["lat"])
+                        lon = float(item["lon"])
+
+                        # Межі Києва та області.
+                        if not (49.15 <= lat <= 51.85):
+                            continue
+
+                        if not (29.15 <= lon <= 32.25):
+                            continue
+
+                        print(
+                            "AUTO LOCATION FOUND:",
+                            candidate,
+                            lat,
+                            lon
+                        )
+
+                        return {
+                            "name": candidate,
+                            "latitude": lat,
+                            "longitude": lon
+                        }
+
+        except Exception as error:
+            print("AUTO LOCATION SEARCH ERROR:", repr(error))
+
+    print("AUTO LOCATION: координати не знайдено")
+    return None
 
 map_runner = None
 map_bot = None
