@@ -1067,8 +1067,15 @@ async def main_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ================= ОНОВЛЕННЯ СТАТУСУ ВАКАНСІЇ НА КАРТІ =================
 
 CLOSED_VACANCY_RE = re.compile(
-    r"(?<!\w)(?:закрит\w*|закрив\w*|закрила\w*|закрили\w*|"
-    r"закриваю\w*|закриваємо\w*|не\s+актуально|неактуально)(?!\w)",
+    r"(?<!\w)(?:"
+    r"закрит\w*|закри\w*|закры\w*|"
+    r"не[\s,!.—-]*актуальн\w*|неактуальн\w*|"
+    r"набір\s+завершен\w*|набор\s+завершен\w*|"
+    r"працівник\w*\s+(?:знайден\w*|знайшл\w*)|"
+    r"сотрудник\w*\s+(?:найден\w*|нашл\w*)|"
+    r"людин\w*\s+знайшл\w*|человек\w*\s+нашл\w*"
+    r")(?!\w)|"
+    r"❌|❎|✖️?|✕|×|🚫|⛔️?|🔒",
     re.IGNORECASE
 )
 
@@ -1083,7 +1090,7 @@ async def handle_edited_vacancy(update, context):
         return
 
     text = msg.text or msg.caption or ""
-    is_closed = 1 if CLOSED_VACANCY_RE.search(text) else 0
+    new_text = text or "[Повідомлення без тексту]"
 
     now = datetime.utcnow().isoformat()
 
@@ -1091,7 +1098,7 @@ async def handle_edited_vacancy(update, context):
         db.row_factory = sqlite3.Row
 
         marker = db.execute("""
-            SELECT id, button_message_id
+            SELECT id, button_message_id, text, is_closed
             FROM vacancy_markers
             WHERE chat_id = ?
               AND message_id = ?
@@ -1106,12 +1113,39 @@ async def handle_edited_vacancy(update, context):
         if not marker:
             return
 
+        old_signals = [
+            item.casefold()
+            for item in CLOSED_VACANCY_RE.findall(marker["text"] or "")
+        ]
+
+        new_signals = [
+            item.casefold()
+            for item in CLOSED_VACANCY_RE.findall(new_text)
+        ]
+
+        signal_added = any(
+            new_signals.count(item) > old_signals.count(item)
+            for item in set(new_signals)
+        )
+
+        signal_removed = any(
+            old_signals.count(item) > new_signals.count(item)
+            for item in set(old_signals)
+        )
+
+        if signal_added:
+            is_closed = 1
+        elif signal_removed:
+            is_closed = 0
+        else:
+            is_closed = int(marker["is_closed"])
+
         db.execute("""
             UPDATE vacancy_markers
             SET text = ?, is_closed = ?
             WHERE id = ?
         """, (
-            text or "[Повідомлення без тексту]",
+            new_text,
             is_closed,
             marker["id"]
         ))
@@ -1190,7 +1224,6 @@ async def handle_edited_vacancy(update, context):
     print(
         f"MAP VACANCY UPDATED: {marker['id']} | CLOSED: {is_closed}"
     )
-
     
 # ================= ЩОДЕННЕ ПОВІДОМЛЕННЯ =================
 async def send_daily_message(bot):
