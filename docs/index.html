@@ -867,7 +867,7 @@ async function searchAddress() {
     return;
   }
 
-  // Прибираємо скорочення типу "вул.", "просп.", "б-р"
+    // Прибираємо скорочення типу "вул.", "просп.", "б-р"
   const query = originalQuery
     .replace(/^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i, '')
     .replace(/\s+/g, ' ')
@@ -920,7 +920,7 @@ async function searchAddress() {
           lat: '50.4501',
           lon: '30.5234',
           limit: '20',
-          lang: 'uk',
+          lang: 'default',
           countrycode: 'UA',
           bbox: '29.15,49.15,32.25,51.85'
         });
