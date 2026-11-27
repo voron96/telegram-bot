@@ -201,7 +201,7 @@ async def auto_detect_vacancy_location(
 ):
     try:
         # Даємо автору 45 секунд на редагування оголошення
-        await asyncio.sleep(45)
+        await asyncio.sleep(60)
 
         now = datetime.utcnow().isoformat()
 
