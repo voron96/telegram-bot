@@ -1533,10 +1533,17 @@ async def find_location_in_announcement(text):
     clean_text = re.sub(r"https?://\S+", " ", clean_text)
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
+    # Уніфікуємо апострофи
+    clean_text = re.sub(r"[ʼ’‘`]", "'", clean_text)
+
     settlements = [
         "Київ", "Ірпінь", "Буча", "Бровари",
         "Бориспіль", "Вишневе", "Гостомель",
         "Вишгород", "Обухів", "Боярка", "Васильків"
+    ]
+
+    areas = [
+        "Лук'янівка"
     ]
 
     excluded_words = (
@@ -1570,10 +1577,11 @@ async def find_location_in_announcement(text):
             (match.start(), candidate)
         )
 
-    # 2. Шукаємо вулиці зі словами-підказками
+    # 2. Шукаємо вулиці за словами-підказками
+    # ВАЖЛИВО: окреме слово "вулиць" більше не вважається "вул."
     street_pattern = (
-        r"(?:вул(?:иця)?\.?|вулиці|просп(?:ект)?\.?|"
-        r"бульвар|провулок|пл(?:оща)?\.?)\s*"
+        r"\b(?:вул(?:иця)?\.?|просп(?:ект)?\.?|"
+        r"бульвар|провулок|пл(?:оща)?\.?)\b\s*"
         r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-/ ]+?"
         r"(?=,|;|\.|$)"
     )
@@ -1601,7 +1609,7 @@ async def find_location_in_announcement(text):
         location_type = "street"
 
     else:
-        # Якщо вулиці немає — перевіряємо River Mall
+        # Перевіряємо River Mall
         if re.search(
             r"\b(?:р[іи]вер\s*мол|river\s*mall)\b",
             clean_text,
@@ -1611,18 +1619,30 @@ async def find_location_in_announcement(text):
             location_type = "mall"
 
         else:
-            # Якщо немає вулиці чи ТЦ — шукаємо населений пункт
-            for settlement in settlements:
+            # Перевіряємо райони та місцевості Києва
+            for area in areas:
                 if re.search(
-                    rf"\b{re.escape(settlement)}\b",
+                    rf"\b{re.escape(area)}\b",
                     clean_text,
                     re.IGNORECASE
                 ):
-                    candidate = settlement
-                    location_type = "settlement"
+                    candidate = area
+                    location_type = "area"
                     break
 
-    # Якщо вулиці немає — перевіряємо станції метро
+            # Якщо місцевості немає — шукаємо населений пункт
+            if not candidate:
+                for settlement in settlements:
+                    if re.search(
+                        rf"\b{re.escape(settlement)}\b",
+                        clean_text,
+                        re.IGNORECASE
+                    ):
+                        candidate = settlement
+                        location_type = "settlement"
+                        break
+
+    # 4. Якщо місце ще не знайдене — перевіряємо метро
     if not candidate:
         metro_stations = [
             "Академмістечко", "Житомирська", "Святошин",
@@ -1662,17 +1682,14 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: місце не знайдено")
         return None
 
-    # 4. Формуємо запит так, як для пошуку на карті
+    # 5. Формуємо запит
     if location_type == "settlement":
         query = f"{candidate}, Київська область, Україна"
     elif location_type == "metro":
         query = f"метро {candidate}, Київ, Україна"
-    elif location_type == "mall":
-        query = f"{candidate}, Київ, Україна"
     else:
         query = f"{candidate}, Київ, Україна"
 
-    # Прибираємо слова-підказки з назви вулиці
     query = re.sub(
         r"^(вулиця|вул\.?|проспект|просп\.?|"
         r"бульвар|провулок|площа|пл\.?)\s*",
@@ -1683,7 +1700,6 @@ async def find_location_in_announcement(text):
 
     print("AUTO LOCATION SEARCH QUERY:", query)
 
-    # Межі карти Києва та області
     def inside_region(lat, lon):
         return (
             49.15 <= lat <= 51.85
@@ -1692,7 +1708,7 @@ async def find_location_in_announcement(text):
 
     async with aiohttp.ClientSession() as session:
 
-        # 5. Спочатку пошук Nominatim
+        # 6. Спочатку пошук Nominatim
         nominatim_results = []
 
         try:
@@ -1721,7 +1737,6 @@ async def find_location_in_announcement(text):
         except Exception as error:
             print("NOMINATIM ERROR:", repr(error))
 
-        # Беремо перший результат у межах карти
         for item in nominatim_results:
             try:
                 lat = float(item["lat"])
@@ -1753,7 +1768,7 @@ async def find_location_in_announcement(text):
 
         print("NOMINATIM: результатів немає, пробуємо PHOTON")
 
-        # 6. Якщо Nominatim нічого не знайшов — Photon
+        # 7. Якщо Nominatim нічого не знайшов — Photon
         try:
             async with session.get(
                 "https://photon.komoot.io/api/",
@@ -1771,7 +1786,6 @@ async def find_location_in_announcement(text):
 
                 if response.status == 200:
                     data = await response.json()
-
                     features = data.get("features") or []
 
                     for feature in features:
