@@ -75,8 +75,8 @@ button:disabled {
 #results {
   display: none;
   margin-top: 7px;
-  max-height: 180px;
-  overflow-y: auto;
+  max-height: 220px;
+  overflow-y: scroll;
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -86,10 +86,13 @@ button:disabled {
   border-radius: 8px;
   position: relative;
   z-index: 1002;
+  pointer-events: auto;
 }
-  #results,
+
+#results,
 #results * {
   pointer-events: auto;
+  touch-action: pan-y;
 }
 
 .result {
