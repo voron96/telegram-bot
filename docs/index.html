@@ -77,9 +77,19 @@ button:disabled {
   margin-top: 7px;
   max-height: 180px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   background: white;
   border: 1px solid #ddd;
   border-radius: 8px;
+  position: relative;
+  z-index: 1002;
+}
+  #results,
+#results * {
+  pointer-events: auto;
 }
 
 .result {
