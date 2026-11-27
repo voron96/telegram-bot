@@ -1631,36 +1631,165 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
 
-    # 5. Перевірка першого кандидата через OpenStreetMap
+        # 5. Визначення першого місця та пошук координат
     async with aiohttp.ClientSession() as session:
 
-        mentioned_settlement = None
+        # Станції метро Києва
+        metro_stations = [
+            "Академмістечко",
+            "Житомирська",
+            "Святошин",
+            "Нивки",
+            "Берестейська",
+            "Шулявська",
+            "Політехнічний інститут",
+            "Вокзальна",
+            "Університет",
+            "Театральна",
+            "Хрещатик",
+            "Арсенальна",
+            "Дніпро",
+            "Гідропарк",
+            "Лівобережна",
+            "Дарниця",
+            "Чернігівська",
+            "Лісова",
+            "Героїв Дніпра",
+            "Мінська",
+            "Оболонь",
+            "Почайна",
+            "Тараса Шевченка",
+            "Контрактова площа",
+            "Поштова площа",
+            "Майдан Незалежності",
+            "Площа Українських Героїв",
+            "Олімпійська",
+            "Палац Україна",
+            "Либідська",
+            "Звіринецька",
+            "Видубичі",
+            "Славутич",
+            "Осокорки",
+            "Позняки",
+            "Харківська",
+            "Вирлиця",
+            "Бориспільська",
+            "Червоний хутір",
+            "Палац спорту",
+            "Кловська",
+            "Печерська",
+            "Золоті ворота",
+            "Лук'янівська",
+            "Дорогожичі",
+            "Сирець",
+            "Васильківська",
+            "Голосіївська",
+            "Деміївська",
+            "Теремки",
+            "Іподром"
+        ]
 
-        for settlement in settlements:
-            if re.search(
-                rf"\b{re.escape(settlement)}\b",
+        # Збираємо всі можливі місця з тексту
+        # і визначаємо, яке згадується першим
+        location_options = []
+
+        # Додаємо кандидата, знайденого попередньою частиною
+        for candidate in candidates:
+            position = clean_text.casefold().find(
+                candidate.casefold()
+            )
+
+            if position >= 0:
+                is_mall = bool(
+                    re.search(
+                        r"river\s*mall|рівер\s*мол",
+                        candidate,
+                        re.IGNORECASE
+                    )
+                )
+
+                is_settlement = any(
+                    candidate.casefold() == item.casefold()
+                    for item in settlements
+                )
+
+                location_options.append({
+                    "position": position,
+                    "name": candidate,
+                    "type": (
+                        "mall" if is_mall
+                        else "settlement" if is_settlement
+                        else "street"
+                    )
+                })
+
+        # Додаємо станції метро, навіть якщо слово "метро" відсутнє
+        for station in metro_stations:
+            pattern = (
+                r"(?<![А-ЯІЇЄҐа-яіїєґA-Za-z])"
+                r"(?:метро\s+|м\.\s*)?"
+                + re.escape(station)
+                + r"(?![А-ЯІЇЄҐа-яіїєґA-Za-z])"
+            )
+
+            match = re.search(
+                pattern,
                 clean_text,
                 re.IGNORECASE
-            ):
-                mentioned_settlement = settlement
-                break
+            )
 
-        search_locality = mentioned_settlement or "Київ"
+            if match:
+                location_options.append({
+                    "position": match.start(),
+                    "name": station,
+                    "type": "metro"
+                })
 
+        # Якщо нічого не знайшли
+        if not location_options:
+            print("AUTO LOCATION: місце не знайдено")
+            return None
+
+        # Сортуємо за порядком згадки в оголошенні
+        location_options.sort(
+            key=lambda item: item["position"]
+        )
+
+        # Беремо тільки перше місце
+        first_location = location_options[0]
+
+        candidate = first_location["name"]
+        location_type = first_location["type"]
+
+        print(
+            "AUTO LOCATION FIRST PLACE:",
+            candidate,
+            location_type
+        )
+
+        # Якщо першим вказано лише населений пункт,
+        # не ставимо мітку в центрі міста
+        if location_type == "settlement":
+            print(
+                "AUTO LOCATION: знайдено тільки населений пункт"
+            )
+            return None
+
+        # Нормалізація назв вулиць
         def normalize_street(value):
             value = value.casefold().strip()
 
             value = re.sub(
                 r"^(вулиця|улица|street|вул\.?|"
                 r"проспект|просп\.?|бульвар|бул\.?|"
-                r"провулок|пров\.?)\s*",
+                r"провулок|пров\.?|узвіз|спуск)\s*",
                 "",
                 value
             )
 
             value = re.sub(
                 r"\s+(вулиця|улица|street|проспект|"
-                r"бульвар|провулок)$",
+                r"бульвар|провулок|узвіз|спуск)$",
                 "",
                 value
             )
@@ -1670,10 +1799,15 @@ async def find_location_in_announcement(text):
             value = value.replace("ї", "и")
             value = value.replace("ґ", "г")
 
-            value = re.sub(r"[^a-zа-яіїєґ0-9]", "", value)
+            value = re.sub(
+                r"[^a-zа-яіїєґ0-9]",
+                "",
+                value
+            )
 
             return value
 
+        # Перевірка схожості назв
         def similar_street(first, second):
             first = normalize_street(first)
             second = normalize_street(second)
@@ -1700,7 +1834,9 @@ async def find_location_in_announcement(text):
                 current = [i]
 
                 for j, char_second in enumerate(second, 1):
-                    cost = 0 if char_first == char_second else 1
+                    cost = (
+                        0 if char_first == char_second else 1
+                    )
 
                     current.append(
                         min(
@@ -1713,31 +1849,24 @@ async def find_location_in_announcement(text):
                 previous = current
 
             distance = previous[-1]
+
             allowed_errors = 1 if len(first) < 9 else 2
 
             return distance <= allowed_errors
 
-        # Важливо: перевіряємо тільки першого кандидата
-        candidate = candidates[0]
+        # Визначаємо населений пункт
+        mentioned_settlement = None
 
-        # Не ставимо мітку в центрі населеного пункту
-        if candidate.casefold() in [
-            "київ",
-            "ірпінь",
-            "буча",
-            "бровари",
-            "бориспіль",
-            "вишневе",
-            "гостомель",
-            "вишгород",
-            "обухів",
-            "боярка",
-            "васильків"
-        ]:
-            print("AUTO LOCATION: знайдено тільки населений пункт")
-            return None
+        for settlement in settlements:
+            if re.search(
+                rf"\b{re.escape(settlement)}\b",
+                clean_text,
+                re.IGNORECASE
+            ):
+                mentioned_settlement = settlement
+                break
 
-        is_river_mall = candidate.casefold() == "river mall, київ"
+        search_locality = mentioned_settlement or "Київ"
 
         # Витягуємо номер будинку
         house_match = re.search(
@@ -1755,37 +1884,62 @@ async def find_location_in_announcement(text):
             if house_match else candidate
         )
 
-        street_variants = [expected_street]
+        # Формуємо пошукові запити тільки для першого місця
+        if location_type == "metro":
+            queries = [
+                f"станція метро {candidate}, Київ, Україна",
+                f"метро {candidate}, Київ, Україна"
+            ]
 
-        russian_variant = expected_street
+        elif location_type == "mall":
+            queries = [
+                f"{candidate}, Київ, Україна"
+            ]
 
-        replacements = [
-            ("ій", "ый"),
-            ("ська", "ская"),
-            ("цька", "цкая"),
-            ("зька", "зкая"),
-            ("ька", "ькая")
-        ]
+        else:
+            street_variants = [expected_street]
 
-        for old, new in replacements:
-            if russian_variant.casefold().endswith(old):
-                russian_variant = (
-                    russian_variant[:-len(old)] + new
-                )
-                break
+            russian_variant = expected_street
 
-        if russian_variant.casefold() != expected_street.casefold():
-            street_variants.append(russian_variant)
+            replacements = [
+                ("ій", "ый"),
+                ("ська", "ская"),
+                ("цька", "цкая"),
+                ("зька", "зкая"),
+                ("ька", "ькая")
+            ]
 
-        # Перевіряємо варіанти написання тієї самої першої вулиці
-        for street_variant in street_variants:
+            for old, new in replacements:
+                if russian_variant.casefold().endswith(old):
+                    russian_variant = (
+                        russian_variant[:-len(old)] + new
+                    )
+                    break
 
-            query = (
-                f"{street_variant} {expected_house}, "
-                f"{search_locality}, Україна"
-                if expected_house
-                else f"{street_variant}, {search_locality}, Україна"
-            )
+            if (
+                russian_variant.casefold()
+                != expected_street.casefold()
+            ):
+                street_variants.append(russian_variant)
+
+            queries = []
+
+            for street_variant in street_variants:
+                if expected_house:
+                    query = (
+                        f"{street_variant} {expected_house}, "
+                        f"{search_locality}, Україна"
+                    )
+                else:
+                    query = (
+                        f"{street_variant}, "
+                        f"{search_locality}, Україна"
+                    )
+
+                queries.append(query)
+
+        # Шукаємо тільки перше місце
+        for query in queries:
 
             try:
                 async with session.get(
@@ -1796,7 +1950,7 @@ async def find_location_in_announcement(text):
                         "addressdetails": 1,
                         "namedetails": 1,
                         "extratags": 1,
-                        "limit": 5,
+                        "limit": 10,
                         "countrycodes": "ua"
                     },
                     headers={
@@ -1806,6 +1960,10 @@ async def find_location_in_announcement(text):
                 ) as response:
 
                     if response.status != 200:
+                        print(
+                            "AUTO LOCATION: помилка OpenStreetMap",
+                            response.status
+                        )
                         continue
 
                     results = await response.json()
@@ -1830,108 +1988,165 @@ async def find_location_in_announcement(text):
                         if not (29.15 <= lon <= 32.25):
                             continue
 
-                        # Для River Mall перевіряємо саме назву ТЦ
-                        if is_river_mall:
-                            display_name = (
-                                item.get("display_name") or ""
+                        display_name = (
+                            item.get("display_name") or ""
+                        )
+
+                        found_name = (
+                            names.get("name") or ""
+                        )
+
+                        # Перевірка станції метро
+                        if location_type == "metro":
+
+                            railway = (
+                                extra.get("railway") or ""
                             ).casefold()
 
-                            found_name = (
-                                names.get("name") or ""
+                            station_type = (
+                                extra.get("station") or ""
                             ).casefold()
+
+                            subway = (
+                                extra.get("subway") or ""
+                            ).casefold()
+
+                            result_type = (
+                                item.get("type") or ""
+                            ).casefold()
+
+                            result_class = (
+                                item.get("class") or ""
+                            ).casefold()
+
+                            is_station = (
+                                railway == "station"
+                                or station_type == "subway"
+                                or subway == "yes"
+                                or (
+                                    result_class == "railway"
+                                    and result_type in [
+                                        "station",
+                                        "halt"
+                                    ]
+                                )
+                            )
+
+                            name_matches = similar_street(
+                                candidate,
+                                found_name
+                            )
+
+                            if not name_matches:
+                                name_matches = similar_street(
+                                    candidate,
+                                    display_name.split(",")[0]
+                                )
+
+                            if not is_station or not name_matches:
+                                continue
+
+                            # Станція повинна бути в Києві
+                            locality_text = display_name.casefold()
 
                             if (
-                                "river mall" not in display_name
-                                and "river mall" not in found_name
-                                and "рівер мол" not in display_name
-                                and "рівер мол" not in found_name
+                                "київ" not in locality_text
+                                and "kyiv" not in locality_text
+                                and "kiev" not in locality_text
                             ):
                                 continue
 
-                            print(
-                                "AUTO LOCATION FOUND:",
+                        # Перевірка торгового центру
+                        elif location_type == "mall":
+
+                            if not similar_street(
                                 candidate,
-                                item.get("display_name"),
-                                lat,
-                                lon
-                            )
+                                found_name
+                            ) and not similar_street(
+                                candidate,
+                                display_name
+                            ):
+                                continue
 
-                            return {
-                                "name": candidate,
-                                "latitude": lat,
-                                "longitude": lon
-                            }
+                        # Перевірка вулиці
+                        else:
 
-                        # Перевіряємо населений пункт
-                        found_locality = (
-                            address.get("city")
-                            or address.get("town")
-                            or address.get("village")
-                            or address.get("hamlet")
-                            or ""
-                        ).strip().casefold()
-
-                        if found_locality != search_locality.casefold():
-                            print(
-                                "AUTO LOCATION: населений пункт не збігається",
-                                search_locality,
-                                found_locality
-                            )
-                            continue
-
-                        # Перевіряємо номер будинку
-                        if expected_house:
-                            found_house = (
-                                address.get("house_number") or ""
+                            found_locality = (
+                                address.get("city")
+                                or address.get("town")
+                                or address.get("village")
+                                or address.get("hamlet")
+                                or ""
                             ).strip().casefold()
 
-                            if found_house != expected_house:
+                            if (
+                                found_locality
+                                != search_locality.casefold()
+                            ):
                                 print(
-                                    "AUTO LOCATION: номер будинку не збігається",
-                                    expected_house,
-                                    found_house
+                                    "AUTO LOCATION: населений пункт не збігається",
+                                    search_locality,
+                                    found_locality
                                 )
                                 continue
 
-                        # Перевіряємо назву вулиці
-                        found_street = (
-                            address.get("road")
-                            or address.get("pedestrian")
-                            or address.get("residential")
-                            or ""
-                        )
-
-                        alternative_names = [
-                            names.get("name", ""),
-                            names.get("name:uk", ""),
-                            names.get("name:ru", ""),
-                            names.get("alt_name", ""),
-                            names.get("old_name", ""),
-                            extra.get("old_name", ""),
-                            extra.get("alt_name", "")
-                        ]
-
-                        all_names = [found_street] + alternative_names
-
-                        matched = any(
-                            similar_street(expected_street, name)
-                            for name in all_names
-                            if name
-                        )
-
-                        if not matched:
-                            print(
-                                "AUTO LOCATION: назва вулиці не збігається",
-                                expected_street,
-                                found_street,
-                                alternative_names
+                            found_street = (
+                                address.get("road")
+                                or address.get("pedestrian")
+                                or address.get("residential")
+                                or address.get("footway")
+                                or ""
                             )
-                            continue
+
+                            alternative_names = [
+                                names.get("name", ""),
+                                names.get("name:uk", ""),
+                                names.get("name:ru", ""),
+                                names.get("alt_name", ""),
+                                names.get("old_name", ""),
+                                extra.get("old_name", ""),
+                                extra.get("alt_name", "")
+                            ]
+
+                            all_names = (
+                                [found_street] + alternative_names
+                            )
+
+                            matched = any(
+                                similar_street(
+                                    expected_street,
+                                    name
+                                )
+                                for name in all_names
+                                if name
+                            )
+
+                            if not matched:
+                                print(
+                                    "AUTO LOCATION: назва вулиці не збігається",
+                                    expected_street,
+                                    found_street
+                                )
+                                continue
+
+                            # Якщо номер вказано — вимагаємо точний збіг
+                            if expected_house:
+                                found_house = (
+                                    address.get("house_number") or ""
+                                ).strip().casefold()
+
+                                if found_house != expected_house:
+                                    print(
+                                        "AUTO LOCATION: номер будинку не збігається",
+                                        expected_house,
+                                        found_house
+                                    )
+                                    continue
 
                         print(
                             "AUTO LOCATION FOUND:",
                             candidate,
-                            item.get("display_name"),
+                            display_name,
                             lat,
                             lon
                         )
@@ -1950,7 +2165,11 @@ async def find_location_in_announcement(text):
 
             await asyncio.sleep(1)
 
-    print("AUTO LOCATION: перше місце не знайдено, інші не перевіряємо")
+    print(
+        "AUTO LOCATION: перше місце не знайдено, "
+        "інші місця не перевіряємо"
+    )
+
     return None
     
 # ================= ЗМІННІ КАРТИ =================
