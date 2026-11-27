@@ -1620,6 +1620,9 @@ async def find_location_in_announcement(text):
         ):
             add_candidate(settlement)
 
+    print("AUTO LOCATION TEXT:", clean_text)
+    print("AUTO LOCATION CANDIDATES:", candidates)
+    
     if not candidates:
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
