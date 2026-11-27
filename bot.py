@@ -672,7 +672,7 @@ async def save_map_marker(request):
                 )
 
             created = datetime.utcnow()
-            expires = created + timedelta(hours=8)
+            expires = created + timedelta(hours=12)
 
             button_message_id = row["button_message_id"]
             chat_id = row["chat_id"]
@@ -1338,29 +1338,32 @@ async def post_shutdown(app):
 
 # ================= АВТОМАТИЧНЕ ПРИБИРАННЯ КНОПОК ЧЕРЕЗ 8 ГОДИН =================
 
+
+# ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ ЧЕРЕЗ 8 ГОДИН =================
+
 async def expire_vacancy_buttons(app):
     while True:
         try:
-            now = datetime.utcnow().isoformat()
+            cutoff = (datetime.utcnow() - timedelta(hours=3)).isoformat()
 
             with sqlite3.connect(MAP_DB) as db:
                 rows = db.execute("""
                     SELECT id, chat_id, button_message_id
                     FROM vacancy_markers
-                    WHERE expires_at <= ?
+                    WHERE created_at <= ?
                     AND button_message_id IS NOT NULL
-                """, (now,)).fetchall()
+                """, (cutoff,)).fetchall()
 
             for marker_id, chat_id, button_message_id in rows:
                 try:
-                    await app.bot.edit_message_reply_markup(
+                    await app.bot.delete_message(
                         chat_id=chat_id,
-                        message_id=button_message_id,
-                        reply_markup=None
+                        message_id=button_message_id
                     )
+
                 except Exception as error:
-                    if "message to edit not found" not in str(error).lower():
-                        print("EXPIRED VACANCY BUTTON ERROR:", error)
+                    if "message to delete not found" not in str(error).lower():
+                        print("EXPIRED VACANCY MESSAGE DELETE ERROR:", error)
 
                 with sqlite3.connect(MAP_DB) as db:
                     db.execute("""
@@ -1370,10 +1373,10 @@ async def expire_vacancy_buttons(app):
                     """, (marker_id,))
 
         except Exception as error:
-            print("VACANCY BUTTON CLEANUP ERROR:", error)
-
-        await asyncio.sleep(60)     
-
+            print("VACANCY MESSAGE CLEANUP ERROR:", error)
+expires = created + timedelta(hours=3)
+        await asyncio.sleep(60)
+        
 async def post_init(app):
     global map_runner, map_bot
 
