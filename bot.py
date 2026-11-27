@@ -1336,10 +1336,7 @@ async def post_shutdown(app):
 
     print("MAP SERVER STOPPED ✅")
 
-# ================= АВТОМАТИЧНЕ ПРИБИРАННЯ КНОПОК ЧЕРЕЗ 8 ГОДИН =================
-
-
-# ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ ЧЕРЕЗ 8 ГОДИН =================
+# ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ БОТА ЧЕРЕЗ 3 ГОДИНИ =================
 
 async def expire_vacancy_buttons(app):
     while True:
@@ -1360,7 +1357,6 @@ async def expire_vacancy_buttons(app):
                         chat_id=chat_id,
                         message_id=button_message_id
                     )
-
                 except Exception as error:
                     if "message to delete not found" not in str(error).lower():
                         print("EXPIRED VACANCY MESSAGE DELETE ERROR:", error)
@@ -1374,7 +1370,7 @@ async def expire_vacancy_buttons(app):
 
         except Exception as error:
             print("VACANCY MESSAGE CLEANUP ERROR:", error)
-expires = created + timedelta(hours=3)
+
         await asyncio.sleep(60)
         
 async def post_init(app):
