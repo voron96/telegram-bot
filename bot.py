@@ -1554,11 +1554,13 @@ async def find_location_in_announcement(text):
 
     street_candidates = []
 
+    
     # 1. Шукаємо вулицю з номером будинку
     street_matches = re.finditer(
         r"\b([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
         r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,2})"
-        r"\s+(\d{1,3}(?:/\d{1,3})?(?:-\w+)?)\b",
+        r"\s*,?\s+(\d{1,3}(?:/\d{1,3})?(?:-\w+)?)"
+        r"(?![./]\d)\b",
         clean_text
     )
 
