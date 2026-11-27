@@ -1518,9 +1518,8 @@ async def daily_scheduler(app):
 
 async def find_location_in_announcement(text):
     """
-    Шукає адреси, вулиці, торгові центри
-    та населені пункти Києва і Київської області.
-    Поки тільки повертає координати.
+    Шукає адреси, вулиці та торгові центри
+    Києва і Київської області.
     """
 
     if not text:
@@ -1549,8 +1548,7 @@ async def find_location_in_announcement(text):
     ):
         add_candidate("River Mall, Київ")
 
-    # 2. Назви вулиць із номером будинку,
-    # навіть якщо немає слова "вулиця"
+    # 2. Назви вулиць із номером будинку
     street_matches = re.findall(
         r"\b([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
         r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,2})"
@@ -1622,17 +1620,12 @@ async def find_location_in_announcement(text):
 
     print("AUTO LOCATION TEXT:", clean_text)
     print("AUTO LOCATION CANDIDATES:", candidates)
-    
+
     if not candidates:
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
 
-           # 5. Перевірка кандидатів через OpenStreetMap
-    async with aiohttp.ClientSession() as session:
-
-        for candidate in candidates[:3]:
-
-                # 5. Перевірка кандидатів через OpenStreetMap
+    # 5. Перевірка кандидатів через OpenStreetMap
     async with aiohttp.ClientSession() as session:
 
         for candidate in candidates[:3]:
@@ -1694,6 +1687,7 @@ async def find_location_in_announcement(text):
                         if not (29.15 <= lon <= 32.25):
                             continue
 
+                        # Перевіряємо відповідність назви вулиці
                         if re.search(r"\d", candidate):
                             expected_street = re.sub(
                                 r"\s+\d{1,3}(?:/\d{1,3})?(?:-\w+)?$",
@@ -1757,7 +1751,6 @@ def create_background_task(coro):
     background_tasks.add(task)
     task.add_done_callback(background_tasks.discard)
     return task
-
 
 # ================= ЗАПУСК БОТА =================
 
