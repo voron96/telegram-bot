@@ -233,7 +233,7 @@ async def add_pin_button(update, context):
         ]])
 
         sent = await msg.reply_text(
-            f"Публікація {user_link(user)}",
+            f"Автор оголошення: {user_link(user)}",
             reply_markup=keyboard,
             parse_mode="HTML",
             disable_notification=True
