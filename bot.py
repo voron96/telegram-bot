@@ -1625,8 +1625,23 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
 
-        # 5. Перевірка кандидатів через OpenStreetMap
+            # 5. Перевірка кандидатів через OpenStreetMap
     async with aiohttp.ClientSession() as session:
+
+        # Визначаємо населений пункт з оголошення
+        mentioned_settlement = None
+
+        for settlement in settlements:
+            if re.search(
+                rf"\b{re.escape(settlement)}\b",
+                clean_text,
+                re.IGNORECASE
+            ):
+                mentioned_settlement = settlement
+                break
+
+        # Якщо населений пункт не вказаний — шукаємо в Києві
+        search_locality = mentioned_settlement or "Київ"
 
         for candidate in candidates[:3]:
 
@@ -1646,10 +1661,7 @@ async def find_location_in_announcement(text):
             ]:
                 continue
 
-            if candidate.casefold().startswith("river mall"):
-                query = f"{candidate}, Україна"
-            else:
-                query = f"{candidate}, Київська область, Україна"
+            query = f"{candidate}, {search_locality}, Україна"
 
             try:
                 async with session.get(
@@ -1658,7 +1670,7 @@ async def find_location_in_announcement(text):
                         "q": query,
                         "format": "jsonv2",
                         "addressdetails": 1,
-                        "limit": 3,
+                        "limit": 5,
                         "countrycodes": "ua"
                     },
                     headers={
@@ -1687,8 +1699,26 @@ async def find_location_in_announcement(text):
                         if not (29.15 <= lon <= 32.25):
                             continue
 
+                        # Перевіряємо населений пункт
+                        found_locality = (
+                            address.get("city")
+                            or address.get("town")
+                            or address.get("village")
+                            or address.get("hamlet")
+                            or ""
+                        ).strip().casefold()
+
+                        if found_locality != search_locality.casefold():
+                            print(
+                                "AUTO LOCATION: населений пункт не збігається",
+                                search_locality,
+                                found_locality
+                            )
+                            continue
+
                         # Перевіряємо відповідність назви вулиці
                         if re.search(r"\d", candidate):
+
                             expected_street = re.sub(
                                 r"\s+\d{1,3}(?:/\d{1,3})?(?:-\w+)?$",
                                 "",
@@ -1700,11 +1730,39 @@ async def find_location_in_announcement(text):
                                 or address.get("pedestrian")
                                 or address.get("residential")
                                 or ""
-                            ).casefold()
+                            ).strip().casefold()
 
-                            # Прибираємо службові слова на початку
+                            # Прибираємо тип вулиці на початку та в кінці
+                            street_prefix = (
+                                r"^(вулиця|улица|street|вул\.?|"
+                                r"проспект|просп\.?|бульвар|провулок)\s*"
+                            )
+
+                            street_suffix = (
+                                r"\s+(вулиця|улица|street|"
+                                r"проспект|бульвар|провулок)$"
+                            )
+
+                            expected_street = re.sub(
+                                street_prefix,
+                                "",
+                                expected_street
+                            ).strip()
+
+                            expected_street = re.sub(
+                                street_suffix,
+                                "",
+                                expected_street
+                            ).strip()
+
                             found_street = re.sub(
-                                r"^(вулиця|улица|street|проспект|бульвар)\s+",
+                                street_prefix,
+                                "",
+                                found_street
+                            ).strip()
+
+                            found_street = re.sub(
+                                street_suffix,
                                 "",
                                 found_street
                             ).strip()
