@@ -987,6 +987,89 @@ async def get_map_markers(request):
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
+    # ================= ПОШУК АДРЕС GEOAPIFY =================
+
+async def geocode_address(request):
+    try:
+        api_key = os.getenv("GEOAPIFY_API_KEY")
+
+        if not api_key:
+            return web.json_response(
+                {"error": "Geoapify API key не знайдено"},
+                status=500
+            )
+
+        query = request.query.get("text", "").strip()
+
+        if not query:
+            return web.json_response(
+                {"error": "Введіть адресу"},
+                status=400
+            )
+
+        if len(query) > 200:
+            return web.json_response(
+                {"error": "Занадто довга адреса"},
+                status=400
+            )
+
+        params = {
+            "text": query,
+            "format": "json",
+            "limit": 10,
+            "filter": "countrycode:ua",
+            "apiKey": api_key
+        }
+
+        timeout = aiohttp.ClientTimeout(total=15)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                "https://api.geoapify.com/v1/geocode/search",
+                params=params
+            ) as response:
+
+                if response.status != 200:
+                    print(
+                        "GEOAPIFY ERROR:",
+                        response.status
+                    )
+
+                    return web.json_response(
+                        {"error": "Помилка пошуку адреси"},
+                        status=502
+                    )
+
+                data = await response.json(
+                    content_type=None
+                )
+
+        results = []
+
+        for item in data.get("results", []):
+            results.append({
+                "lat": item.get("lat"),
+                "lon": item.get("lon"),
+                "street": item.get("street", ""),
+                "housenumber": item.get("housenumber", ""),
+                "city": item.get("city", ""),
+                "formatted": item.get("formatted", ""),
+                "result_type": item.get("result_type", ""),
+                "rank": item.get("rank", {}),
+                "country_code": item.get("country_code", "")
+            })
+
+        return web.json_response({
+            "results": results
+        })
+
+    except Exception as error:
+        print("GEOAPIFY SEARCH ERROR:", error)
+
+        return web.json_response(
+            {"error": "Не вдалося виконати пошук"},
+            status=500
+        )
 
 async def start_map_server():
     init_map_db()
@@ -999,6 +1082,12 @@ async def start_map_server():
     app.router.add_get(
         "/api/markers",
         get_map_markers
+    )
+
+        # Пошук адрес через Geoapify
+    app.router.add_get(
+        "/api/geocode",
+        geocode_address
     )
 
     # Збереження нової позначки
