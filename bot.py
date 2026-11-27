@@ -1632,8 +1632,12 @@ async def find_location_in_announcement(text):
 
         for candidate in candidates[:3]:
 
-            # Не ставимо мітку в центрі населеного пункту,
-            # якщо в оголошенні немає конкретної адреси
+                # 5. Перевірка кандидатів через OpenStreetMap
+    async with aiohttp.ClientSession() as session:
+
+        for candidate in candidates[:3]:
+
+            # Не ставимо мітку в центрі населеного пункту
             if candidate.casefold() in [
                 "київ",
                 "ірпінь",
@@ -1684,12 +1688,36 @@ async def find_location_in_announcement(text):
                         lat = float(item["lat"])
                         lon = float(item["lon"])
 
-                        # Межі Києва та Київської області
                         if not (49.15 <= lat <= 51.85):
                             continue
 
                         if not (29.15 <= lon <= 32.25):
                             continue
+
+                        if re.search(r"\d", candidate):
+                            expected_street = re.sub(
+                                r"\s+\d{1,3}(?:/\d{1,3})?(?:-\w+)?$",
+                                "",
+                                candidate
+                            ).strip().casefold()
+
+                            found_street = (
+                                address.get("road")
+                                or address.get("pedestrian")
+                                or address.get("residential")
+                                or ""
+                            ).casefold()
+
+                            if (
+                                not found_street
+                                or expected_street != found_street
+                            ):
+                                print(
+                                    "AUTO LOCATION: назва вулиці не збігається",
+                                    expected_street,
+                                    found_street
+                                )
+                                continue
 
                         print(
                             "AUTO LOCATION FOUND:",
@@ -1715,7 +1743,7 @@ async def find_location_in_announcement(text):
 
     print("AUTO LOCATION: координати не знайдено")
     return None
-
+    
 # ================= ЗМІННІ КАРТИ =================
 
 map_runner = None
