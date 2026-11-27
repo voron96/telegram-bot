@@ -1625,7 +1625,7 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: місце в оголошенні не знайдено")
         return None
 
-    # 5. Перевірка кандидатів через OpenStreetMap
+        # 5. Перевірка кандидатів через OpenStreetMap
     async with aiohttp.ClientSession() as session:
 
         for candidate in candidates[:3]:
@@ -1701,6 +1701,13 @@ async def find_location_in_announcement(text):
                                 or address.get("residential")
                                 or ""
                             ).casefold()
+
+                            # Прибираємо службові слова на початку
+                            found_street = re.sub(
+                                r"^(вулиця|улица|street|проспект|бульвар)\s+",
+                                "",
+                                found_street
+                            ).strip()
 
                             if (
                                 not found_street
