@@ -1073,16 +1073,12 @@ async def get_map_markers(request):
 
     # ================= ПОШУК АДРЕС GEOAPIFY =================
 
+
 async def geocode_address(request):
+    import struct
+    import unicodedata
+
     try:
-        api_key = os.getenv("GEOAPIFY_API_KEY")
-
-        if not api_key:
-            return web.json_response(
-                {"error": "Geoapify API key не знайдено"},
-                status=500
-            )
-
         query = request.query.get("text", "").strip()
 
         if not query:
@@ -1096,6 +1092,387 @@ async def geocode_address(request):
                 {"error": "Занадто довга адреса"},
                 status=400
             )
+
+        # ==========================================
+        # НОРМАЛІЗАЦІЯ ТЕКСТУ
+        # ==========================================
+
+        def normalize(value):
+            value = str(value or "").lower().strip()
+
+            value = value.replace("’", "'")
+            value = value.replace("`", "'")
+
+            value = unicodedata.normalize("NFKC", value)
+
+            value = re.sub(
+                r"\b(київ|киев|kyiv|kiev|україна|ukraine)\b",
+                " ",
+                value
+            )
+
+            value = re.sub(
+                r"\b(вулиця|вул|улица|ул|street|str|проспект|просп|пр-т|бульвар|бул|провулок|пров|площадь|площа|шосе|набережна)\b",
+                " ",
+                value
+            )
+
+            value = re.sub(
+                r"[^a-zа-яіїє0-9]",
+                " ",
+                value
+            )
+
+            value = re.sub(r"\s+", " ", value)
+
+            return value.strip()
+
+        # ==========================================
+        # РОЗБІР АДРЕСНИХ ТЕГІВ
+        # ==========================================
+
+        def parse_tags(raw):
+            tags = {}
+
+            if not raw:
+                return tags
+
+            pattern = r'"([^"]+)"\s*=>\s*"((?:\\.|[^"])*)"'
+
+            for key, value in re.findall(pattern, raw):
+                value = value.replace('\\"', '"')
+                value = value.replace("\\\\", "\\")
+                tags[key] = value
+
+            return tags
+
+        # ==========================================
+        # ЧИТАННЯ ГЕОМЕТРІЇ GEOPACKAGE
+        # ==========================================
+
+        def read_geometry(blob):
+            if not blob or len(blob) < 9:
+                return None
+
+            try:
+                if blob[:2] != b"GP":
+                    return None
+
+                flags = blob[3]
+                envelope_type = (flags >> 1) & 7
+
+                envelope_sizes = {
+                    0: 0,
+                    1: 32,
+                    2: 48,
+                    3: 48,
+                    4: 64
+                }
+
+                if envelope_type not in envelope_sizes:
+                    return None
+
+                offset = 8 + envelope_sizes[envelope_type]
+
+                def read_wkb(data, position):
+                    if position + 5 > len(data):
+                        raise ValueError("Некоректна геометрія")
+
+                    byte_order = data[position]
+                    position += 1
+
+                    endian = "<" if byte_order == 1 else ">"
+
+                    geom_type = struct.unpack_from(
+                        endian + "I",
+                        data,
+                        position
+                    )[0]
+
+                    position += 4
+
+                    # Підтримка стандартних та EWKB типів
+                    base_type = geom_type & 0xFF
+
+                    if base_type == 1:
+                        lon, lat = struct.unpack_from(
+                            endian + "dd",
+                            data,
+                            position
+                        )
+
+                        return [(lon, lat)], position + 16
+
+                    if base_type == 2:
+                        count = struct.unpack_from(
+                            endian + "I",
+                            data,
+                            position
+                        )[0]
+
+                        position += 4
+                        coords = []
+
+                        for _ in range(count):
+                            lon, lat = struct.unpack_from(
+                                endian + "dd",
+                                data,
+                                position
+                            )
+
+                            position += 16
+                            coords.append((lon, lat))
+
+                        return coords, position
+
+                    if base_type == 3:
+                        ring_count = struct.unpack_from(
+                            endian + "I",
+                            data,
+                            position
+                        )[0]
+
+                        position += 4
+                        coords = []
+
+                        for ring_index in range(ring_count):
+                            count = struct.unpack_from(
+                                endian + "I",
+                                data,
+                                position
+                            )[0]
+
+                            position += 4
+                            ring_coords = []
+
+                            for _ in range(count):
+                                lon, lat = struct.unpack_from(
+                                    endian + "dd",
+                                    data,
+                                    position
+                                )
+
+                                position += 16
+                                ring_coords.append((lon, lat))
+
+                            if ring_index == 0:
+                                coords.extend(ring_coords)
+
+                        return coords, position
+
+                    if base_type in (4, 5, 6, 7):
+                        count = struct.unpack_from(
+                            endian + "I",
+                            data,
+                            position
+                        )[0]
+
+                        position += 4
+                        coords = []
+
+                        for _ in range(count):
+                            child_coords, position = read_wkb(
+                                data,
+                                position
+                            )
+
+                            coords.extend(child_coords)
+
+                        return coords, position
+
+                    raise ValueError("Невідомий тип геометрії")
+
+                coords, _ = read_wkb(blob, offset)
+
+                if not coords:
+                    return None
+
+                lon = sum(point[0] for point in coords) / len(coords)
+                lat = sum(point[1] for point in coords) / len(coords)
+
+                if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+                    return None
+
+                return lat, lon
+
+            except Exception:
+                return None
+
+        # ==========================================
+        # ЛОКАЛЬНИЙ ПОШУК У GEOPACKAGE
+        # ==========================================
+
+        def search_local_database(search_text):
+            if not os.path.exists(MAP_GPKG):
+                print("LOCAL MAP DATABASE NOT FOUND")
+                return []
+
+            normalized_query = normalize(search_text)
+
+            if not normalized_query:
+                return []
+
+            # Витягуємо номер будинку
+            house_match = re.search(
+                r"\b(\d+[a-zа-яіїє]?(?:[-/]\d+[a-zа-яіїє]?)?)\b",
+                search_text,
+                re.IGNORECASE
+            )
+
+            house_number = None
+            street_query = normalized_query
+
+            if house_match:
+                house_number = normalize(house_match.group(1))
+
+                street_query = normalize(
+                    search_text.replace(
+                        house_match.group(1),
+                        " "
+                    )
+                )
+
+            results = []
+            seen = set()
+
+            with sqlite3.connect(MAP_GPKG) as db:
+
+                for table in ("points", "multipolygons"):
+
+                    if house_number and street_query:
+                        rows = db.execute(
+                            f'''
+                            SELECT geom, other_tags
+                            FROM "{table}"
+                            WHERE other_tags LIKE '%addr:street%'
+                              AND other_tags LIKE '%addr:housenumber%'
+                            '''
+                        )
+
+                    else:
+                        # Для пошуку лише вулиці
+                        rows = db.execute(
+                            f'''
+                            SELECT geom, other_tags
+                            FROM "{table}"
+                            WHERE other_tags LIKE '%addr:street%'
+                            '''
+                        )
+
+                    for geom, raw_tags in rows:
+                        tags = parse_tags(raw_tags)
+
+                        street = tags.get("addr:street", "")
+                        number = tags.get("addr:housenumber", "")
+                        full_address = tags.get("addr:full", "")
+
+                        if house_number and street_query:
+
+                            if normalize(number) != house_number:
+                                continue
+
+                            if normalize(street) != street_query:
+                                continue
+
+                        elif street_query:
+
+                            normalized_street = normalize(street)
+
+                            if (
+                                normalized_street != normalized_query
+                                and normalized_query not in normalized_street
+                                and normalized_street not in normalized_query
+                            ):
+                                continue
+
+                        coordinates = read_geometry(geom)
+
+                        if not coordinates:
+                            continue
+
+                        lat, lon = coordinates
+
+                        # Залишаємо тільки територію України
+                        if not (44 <= lat <= 53 and 22 <= lon <= 41):
+                            continue
+
+                        city = tags.get("addr:city", "Київ")
+
+                        if full_address:
+                            formatted = full_address
+                        else:
+                            formatted = (
+                                f"{street} {number}, {city}, Україна"
+                            ).strip()
+
+                        key = (
+                            round(lat, 6),
+                            round(lon, 6),
+                            normalize(street),
+                            normalize(number)
+                        )
+
+                        if key in seen:
+                            continue
+
+                        seen.add(key)
+
+                        results.append({
+                            "lat": lat,
+                            "lon": lon,
+                            "street": street,
+                            "housenumber": number,
+                            "city": city,
+                            "formatted": formatted,
+                            "result_type": "local",
+                            "rank": 1,
+                            "country_code": "ua"
+                        })
+
+                        if len(results) >= 10:
+                            return results
+
+            return results
+
+        # ==========================================
+        # СПОЧАТКУ ШУКАЄМО ЛОКАЛЬНО
+        # ==========================================
+
+        try:
+            local_results = await asyncio.to_thread(
+                search_local_database,
+                query
+            )
+
+            if local_results:
+                print(
+                    "LOCAL ADDRESS SEARCH FOUND:",
+                    len(local_results)
+                )
+
+                return web.json_response({
+                    "results": local_results
+                })
+
+            print("LOCAL ADDRESS SEARCH: NO RESULTS")
+
+        except Exception as error:
+            print(
+                "LOCAL ADDRESS SEARCH ERROR:",
+                repr(error)
+            )
+
+        # ==========================================
+        # ЯКЩО НЕ ЗНАЙШЛИ — GEOAPIFY
+        # ==========================================
+
+        api_key = os.getenv("GEOAPIFY_API_KEY")
+
+        if not api_key:
+            return web.json_response({
+                "results": [],
+                "error": "Адресу не знайдено в локальній базі, Geoapify API key відсутній"
+            })
 
         params = {
             "text": query,
@@ -1148,93 +1525,15 @@ async def geocode_address(request):
         })
 
     except Exception as error:
-        print("GEOAPIFY SEARCH ERROR:", error)
+        print(
+            "GEOCODING SEARCH ERROR:",
+            repr(error)
+        )
 
         return web.json_response(
             {"error": "Не вдалося виконати пошук"},
             status=500
         )
-
-async def start_map_server():
-    init_map_db()
-    download_map_geopackage()
-    inspect_map_geopackage()
-
-    app = web.Application(
-        middlewares=[map_cors_middleware]
-    )
-
-    # Завантаження спільних позначок
-    app.router.add_get(
-        "/api/markers",
-        get_map_markers
-    )
-
-        # Пошук адрес через Geoapify
-    app.router.add_get(
-        "/api/geocode",
-        geocode_address
-    )
-
-    # Збереження нової позначки
-    app.router.add_post(
-        "/api/markers",
-        save_map_marker
-    )
-
-    # Дозвіл на запити з GitHub Pages
-    app.router.add_options(
-        "/api/markers",
-        map_options
-    )
-
-    # Перевірка прав користувача на додавання мітки
-    app.router.add_post(
-        "/api/map-request-access",
-        check_map_request_access
-    )
-
-    app.router.add_options(
-        "/api/map-request-access",
-        map_options
-    )
-
-    # Вхід у режим бога
-    app.router.add_post(
-        "/api/admin/unlock",
-        admin_unlock
-    )
-
-    app.router.add_options(
-        "/api/admin/unlock",
-        map_options
-    )
-
-    # Видалення спільної мітки
-    app.router.add_post(
-        "/api/admin/delete-marker",
-        admin_delete_marker
-    )
-
-    app.router.add_options(
-        "/api/admin/delete-marker",
-        map_options
-    )
-
-    runner = web.AppRunner(app)
-    await runner.setup()
-
-    site = web.TCPSite(
-        runner,
-        "0.0.0.0",
-        MAP_PORT
-    )
-
-    await site.start()
-
-    print(f"MAP SERVER STARTED ON PORT {MAP_PORT} ✅")
-
-    return runner
 
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
