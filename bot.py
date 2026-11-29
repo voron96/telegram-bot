@@ -2254,21 +2254,29 @@ async def start_map_server():
 
     return runner
 
+# ================= ЗУПИНКА БОТА =================
 
-# ================= ЗАПУСК БОТА =================
-
-async def post_init(app):
+async def post_shutdown(app):
     global map_runner, map_bot
 
-    await app.bot.delete_webhook(drop_pending_updates=True)
+    for task in list(background_tasks):
+        task.cancel()
 
-    map_bot = app.bot
+    if background_tasks:
+        await asyncio.gather(
+            *background_tasks,
+            return_exceptions=True
+        )
 
-    map_runner = await start_map_server()
+    background_tasks.clear()
 
-    create_background_task(daily_scheduler(app))
-    create_background_task(expire_vacancy_buttons(app))
-    create_background_task(cleanup_expired_map_requests(app))
+    if map_runner:
+        await map_runner.cleanup()
+        map_runner = None
+
+    map_bot = None
+
+    print("MAP SERVER STOPPED ✅")
 
 # ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ БОТА ЧЕРЕЗ 3 ГОДИНИ =================
 
