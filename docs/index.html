@@ -1103,87 +1103,125 @@ async function searchAddress() {
     }
 
     
-// Шукаємо будинок за цифрами номера, ігноруючи літеру після них
-async function findExactHouse(houseNumber) {
 
-  function getNumericHouseNumber(value) {
-    const match = String(value || '')
-      .trim()
-      .match(/^(\d+(?:\/\d+)?)/);
+    // Шукаємо точний або найближчий номер будинку
+    async function findExactHouse(houseNumber) {
 
-    return match ? match[1] : '';
-  }
+      function getNumericHouseNumber(value) {
+        const match = String(value || '')
+          .trim()
+          .match(/^(\d+(?:\/\d+)?)/);
 
-  const numericHouse = getNumericHouseNumber(houseNumber);
-
-  if (!numericHouse) {
-    return null;
-  }
-
-  const searchText = streetQuery + ' ' + numericHouse;
-
-  const services = [
-    searchGeoapify,
-    searchNominatim,
-    searchPhoton
-  ];
-
-  for (const service of services) {
-    try {
-      const results = await service(searchText);
-
-      const found = results.find(function(item) {
-        return (
-          getNumericHouseNumber(item.housenumber) === numericHouse &&
-          streetMatches(item)
-        );
-      });
-
-      if (found) {
-        return found;
+        return match ? match[1] : '';
       }
 
-    } catch (error) {
-      console.warn('Помилка адресного сервісу:', error);
-    }
-  }
+      function isOtherSettlement(item) {
+        const placeInfo = [
+          item.city,
+          item.state,
+          item.county,
+          item.suburb,
+          item.label
+        ].filter(Boolean).join(' ').toLowerCase();
 
-  return null;
-}
+        return /вишневе|вишневое|vyshneve|крюківщина|крюковщина|kriukivshchyna/i
+          .test(placeInfo);
+      }
+
+      const numericHouse = getNumericHouseNumber(houseNumber);
+
+      if (!numericHouse) {
+        return null;
+      }
+
+      const services = [
+        searchGeoapify,
+        searchNominatim,
+        searchPhoton
+      ];
+
+      const startNumber = Number(numericHouse);
+      const maxDistance = 30;
+
+      // Порядок: 15, 14, 16, 13, 17, 12, 18...
+      for (let distance = 0; distance <= maxDistance; distance++) {
+
+        const numbersToCheck = distance === 0
+          ? [startNumber]
+          : [
+              startNumber - distance,
+              startNumber + distance
+            ];
+
+        for (const number of numbersToCheck) {
+
+          if (number <= 0) {
+            continue;
+          }
+
+          const searchText = streetQuery + ' ' + number;
+
+          for (const service of services) {
+            try {
+              const results = await service(searchText);
+
+              const found = results.find(function(item) {
+                return (
+                  getNumericHouseNumber(item.housenumber) === String(number) &&
+                  streetMatches(item) &&
+                  !isOtherSettlement(item)
+                );
+              });
+
+              if (found) {
+                found._matchedHouseNumber = number;
+                found._requestedHouseNumber = startNumber;
+                return found;
+              }
+
+            } catch (error) {
+              console.warn('Помилка адресного сервісу:', error);
+            }
+          }
+        }
+      }
+
+      return null;
+    }
 
     // Пошук самої вулиці, якщо номер не введено
-async function findStreet() {
-  const services = [
-    searchGeoapify,
-    searchNominatim,
-    searchPhoton
-  ];
+    async function findStreet() {
+      const services = [
+        searchGeoapify,
+        searchNominatim,
+        searchPhoton
+      ];
 
-  for (const service of services) {
-    try {
-      const results = await service(streetQuery);
+      for (const service of services) {
+        try {
+          const results = await service(streetQuery);
 
-      // Залишаємо тільки результати з потрібною назвою вулиці
-      const matching = results.filter(function(item) {
-        return streetMatches(item);
-      });
+          // Залишаємо тільки результати з потрібною назвою вулиці
+          const matching = results.filter(function(item) {
+            return streetMatches(item);
+          });
 
-      // Не беремо випадковий будинок з цієї вулиці
-      const found = matching.find(function(item) {
-        return !item.housenumber;
-      });
+          // Не беремо випадковий будинок з цієї вулиці
+          const found = matching.find(function(item) {
+            return !item.housenumber;
+          });
 
-      if (found) {
-        return found;
+          if (found) {
+            return found;
+          }
+
+        } catch (error) {
+          console.warn('Помилка пошуку вулиці:', error);
+        }
       }
 
-    } catch (error) {
-      console.warn('Помилка пошуку вулиці:', error);
+      return null;
     }
-  }
-
-  return null;
-}
 
     // Показуємо знайдену адресу
     function showSelectedPlace(item, message) {
@@ -1214,61 +1252,69 @@ async function findStreet() {
       setStatus(message);
     }
 
-    
-let selectedPlace = null;
+    let selectedPlace = null;
 
-if (requestedHouse) {
-  setStatus(
-    'Перевіряємо будинок ' + requestedHouse +
-    ' у трьох адресних базах...'
-  );
-
-  // Спочатку шукаємо точний номер будинку
-  selectedPlace = await findExactHouse(requestedHouse);
-
-  if (selectedPlace) {
-    showSelectedPlace(
-      selectedPlace,
-      '✅ Знайдено точний номер будинку:'
-    );
-
-  } else {
-    // Якщо будинку немає — шукаємо саму вулицю
-    setStatus(
-      'Будинок ' + requestedHouse +
-      ' не знайдено. Шукаємо саму вулицю...'
-    );
-
-    selectedPlace = await findStreet();
-
-    if (!selectedPlace) {
+    if (requestedHouse) {
       setStatus(
-        'Не вдалося знайти ні будинок ' +
-        requestedHouse + ', ні саму вулицю.'
+        'Перевіряємо будинок ' + requestedHouse +
+        ' та сусідні номери в трьох адресних базах...'
       );
-      return;
+
+      selectedPlace = await findExactHouse(requestedHouse);
+
+      if (selectedPlace) {
+        const matchedNumber = selectedPlace._matchedHouseNumber;
+        const requestedNumber = selectedPlace._requestedHouseNumber;
+
+        if (matchedNumber === requestedNumber) {
+          showSelectedPlace(
+            selectedPlace,
+            '✅ Знайдено точний номер будинку:'
+          );
+        } else {
+          showSelectedPlace(
+            selectedPlace,
+            '⚠️ Будинок ' + requestedHouse +
+            ' не знайдено. Найближчий доступний номер ' +
+            matchedNumber + ':'
+          );
+        }
+
+      } else {
+        setStatus(
+          'Будинок ' + requestedHouse +
+          ' та сусідні номери не знайдено. Шукаємо саму вулицю...'
+        );
+
+        selectedPlace = await findStreet();
+
+        if (!selectedPlace) {
+          setStatus(
+            'Не вдалося знайти ні будинок ' +
+            requestedHouse + ', ні саму вулицю.'
+          );
+          return;
+        }
+
+        showSelectedPlace(
+          selectedPlace,
+          '⚠️ Будинки поруч не знайдено. Показуємо вулицю:'
+        );
+      }
+
+    } else {
+      selectedPlace = await findStreet();
+
+      if (!selectedPlace) {
+        setStatus('Не вдалося знайти цю вулицю.');
+        return;
+      }
+
+      showSelectedPlace(
+        selectedPlace,
+        '🔎 Знайдено вулицю:'
+      );
     }
-
-    showSelectedPlace(
-      selectedPlace,
-      '⚠️ Будинок ' + requestedHouse +
-      ' не знайдено. Показуємо вулицю:'
-    );
-  }
-
-} else {
-  selectedPlace = await findStreet();
-
-  if (!selectedPlace) {
-    setStatus('Не вдалося знайти цю вулицю.');
-    return;
-  }
-
-  showSelectedPlace(
-    selectedPlace,
-    '🔎 Знайдено вулицю:'
-  );
-}
 
   } catch (error) {
     console.error('Помилка пошуку:', error);
@@ -1394,7 +1440,7 @@ saveButton.addEventListener('click', async function() {
 
     return;
   }
-  
+
   if (mode === 'vacancy') {
     if (!tg) {
       setStatus('Відкрийте карту через Telegram.');
