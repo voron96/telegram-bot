@@ -874,14 +874,26 @@ async function searchAddress() {
     return;
   }
 
+  // Нормалізація назви вулиці для порівняння
+  function normalizeStreet(value) {
+    return String(value || '')
+      .toLocaleLowerCase('uk-UA')
+      .replace(/^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i, '')
+      .replace(/\b(академіка|академика|акад\.?|ак\.?)\s*/gi, '')
+      .replace(/[.,]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // Прибираємо тип вулиці на початку
   const query = originalQuery
     .replace(/^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Перевіряємо, чи введений номер будинку
+  // Визначаємо номер будинку в кінці адреси
   const houseMatch = query.match(
-    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s|$)/i
+    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*$)/i
   );
 
   const requestedHouse = houseMatch
@@ -889,11 +901,10 @@ async function searchAddress() {
     : '';
 
   const streetQuery = requestedHouse
-    ? query.replace(houseMatch[1], '')
-        .replace(/[,.]/g, '')
-        .trim()
-        .toLocaleLowerCase('uk-UA')
-    : '';
+    ? query.slice(0, houseMatch.index).trim()
+    : query;
+
+  const normalizedStreet = normalizeStreet(streetQuery);
 
   searchButton.disabled = true;
   resultsBox.style.display = 'none';
@@ -902,42 +913,99 @@ async function searchAddress() {
   try {
     setStatus('Шукаємо адресу...');
 
-    // 1. Geoapify через наш Railway сервер
-    const geoParams = new URLSearchParams({
-      text: query + ', Київ, Україна'
-    });
+    // Перевірка, чи результат належить потрібній вулиці
+    function streetMatches(item) {
+      const resultStreet = normalizeStreet(
+        item.street || item.label || ''
+      );
 
-    const searchPromises = [
-      (async function() {
-        const response = await fetch(
-          MAP_API_URL + '/api/geocode?' + geoParams.toString()
+      return (
+        normalizedStreet &&
+        resultStreet &&
+        (
+          resultStreet.includes(normalizedStreet) ||
+          normalizedStreet.includes(resultStreet)
+        )
+      );
+    }
+
+    // Пошук через Geoapify на нашому Railway сервері
+    async function geoSearch(searchText) {
+      const params = new URLSearchParams({
+        text: searchText + ', Київ, Україна'
+      });
+
+      const response = await fetch(
+        MAP_API_URL + '/api/geocode?' + params.toString()
+      );
+
+      if (!response.ok) {
+        throw new Error('Geoapify недоступний');
+      }
+
+      const data = await response.json();
+
+      return (data.results || []).map(function(item) {
+        return {
+          lat: Number(item.lat),
+          lon: Number(item.lon),
+          label: item.formatted || searchText,
+          street: item.street || '',
+          housenumber: String(item.housenumber || '').toLowerCase(),
+          resultType: item.result_type || '',
+          buildingConfidence: Number(
+            item.rank?.confidence_building_level || 0
+          )
+        };
+      }).filter(function(item) {
+        return (
+          Number.isFinite(item.lat) &&
+          Number.isFinite(item.lon) &&
+          isInsideRegion(item.lat, item.lon)
         );
+      });
+    }
 
-        if (!response.ok) {
-          throw new Error('Geoapify недоступний');
-        }
+    // Знаходимо саме потрібний будинок
+    async function findExactHouse(houseNumber) {
+      const results = await geoSearch(
+        streetQuery + ' ' + houseNumber
+      );
 
-        const data = await response.json();
+      return results.find(function(item) {
+        return (
+          item.housenumber === houseNumber.toLowerCase() &&
+          item.resultType === 'building' &&
+          item.buildingConfidence >= 0.5 &&
+          streetMatches(item)
+        );
+      }) || null;
+    }
 
-        return (data.results || []).map(function(item) {
-          return {
-            lat: Number(item.lat),
-            lon: Number(item.lon),
-            label: item.formatted || query,
-            street: item.street || '',
-            housenumber: String(item.housenumber || '').toLowerCase(),
-            resultType: item.result_type || '',
-            buildingConfidence: Number(
-              item.rank?.confidence_building_level || 0
-            )
-          };
+    // Шукаємо саму вулицю, якщо будинок не знайдено
+    async function findStreet() {
+      // Спочатку Geoapify
+      try {
+        const results = await geoSearch(streetQuery);
+
+        const streetResult = results.find(function(item) {
+          return (
+            streetMatches(item) &&
+            item.resultType !== 'building'
+          );
         });
-      })(),
 
-      // 2. Nominatim — резервний пошук
-      (async function() {
+        if (streetResult) {
+          return streetResult;
+        }
+      } catch (error) {
+        console.warn('Geoapify: не вдалося знайти вулицю', error);
+      }
+
+      // Резервний пошук через Nominatim
+      try {
         const params = new URLSearchParams({
-          q: query + ', Київ, Україна',
+          q: streetQuery + ', Київ, Україна',
           format: 'jsonv2',
           addressdetails: '1',
           limit: '15',
@@ -950,25 +1018,46 @@ async function searchAddress() {
           params.toString()
         );
 
-        if (!response.ok) {
-          throw new Error('Nominatim недоступний');
+        if (response.ok) {
+          const data = await response.json();
+
+          const results = data.map(function(item) {
+            const address = item.address || {};
+
+            return {
+              lat: Number(item.lat),
+              lon: Number(item.lon),
+              label: item.display_name,
+              street:
+                address.road ||
+                address.pedestrian ||
+                address.residential ||
+                address.street ||
+                ''
+            };
+          });
+
+          const streetResult = results.find(function(item) {
+            return (
+              Number.isFinite(item.lat) &&
+              Number.isFinite(item.lon) &&
+              isInsideRegion(item.lat, item.lon) &&
+              streetMatches(item)
+            );
+          });
+
+          if (streetResult) {
+            return streetResult;
+          }
         }
+      } catch (error) {
+        console.warn('Nominatim недоступний:', error);
+      }
 
-        const data = await response.json();
-
-        return data.map(function(item) {
-          return {
-            lat: Number(item.lat),
-            lon: Number(item.lon),
-            label: item.display_name
-          };
-        });
-      })(),
-
-      // 3. Photon — резервний пошук
-      (async function() {
+      // Останній резерв — Photon
+      try {
         const params = new URLSearchParams({
-          q: query,
+          q: streetQuery,
           lat: '50.4501',
           lon: '30.5234',
           limit: '20',
@@ -982,133 +1071,49 @@ async function searchAddress() {
           params.toString()
         );
 
-        if (!response.ok) {
-          throw new Error('Photon недоступний');
+        if (response.ok) {
+          const data = await response.json();
+
+          const results = (data.features || []).map(function(feature) {
+            const coordinates = feature.geometry.coordinates;
+            const p = feature.properties || {};
+
+            return {
+              lat: Number(coordinates[1]),
+              lon: Number(coordinates[0]),
+              label: [
+                p.name,
+                p.street,
+                p.city,
+                p.locality,
+                p.district
+              ].filter(Boolean).join(', '),
+              street: p.street || p.name || ''
+            };
+          });
+
+          const streetResult = results.find(function(item) {
+            return (
+              Number.isFinite(item.lat) &&
+              Number.isFinite(item.lon) &&
+              isInsideRegion(item.lat, item.lon) &&
+              streetMatches(item)
+            );
+          });
+
+          if (streetResult) {
+            return streetResult;
+          }
         }
-
-        const data = await response.json();
-
-        return (data.features || []).map(function(feature) {
-          const coordinates = feature.geometry.coordinates;
-          const p = feature.properties || {};
-
-          const label = [
-            p.name,
-            p.street,
-            p.housenumber,
-            p.city,
-            p.locality,
-            p.district,
-            p.state
-          ]
-            .filter(function(value, index, array) {
-              return value && array.indexOf(value) === index;
-            })
-            .join(', ');
-
-          return {
-            lat: Number(coordinates[1]),
-            lon: Number(coordinates[0]),
-            label: label || query
-          };
-        });
-      })()
-    ];
-
-    const responses = await Promise.allSettled(searchPromises);
-
-    const geoResults =
-      responses[0].status === 'fulfilled'
-        ? responses[0].value
-        : [];
-
-    const nominatimResults =
-      responses[1].status === 'fulfilled'
-        ? responses[1].value
-        : [];
-
-    const photonResults =
-      responses[2].status === 'fulfilled'
-        ? responses[2].value
-        : [];
-
-    // Повідомляємо про недоступність окремих сервісів
-    responses.forEach(function(result, index) {
-      if (result.status === 'rejected') {
-        console.warn(
-          'Пошуковий сервіс ' + index + ' недоступний:',
-          result.reason
-        );
+      } catch (error) {
+        console.warn('Photon недоступний:', error);
       }
-    });
 
-    let found = [];
-    let houseNotConfirmed = false;
-
-    // 4. Якщо введений номер будинку —
-    // приймаємо тільки точний і достатньо надійний збіг Geoapify
-    if (requestedHouse) {
-      found = geoResults.filter(function(item) {
-        return (
-          item.resultType === 'building' &&
-          item.housenumber === requestedHouse &&
-          item.buildingConfidence >= 0.5 &&
-          streetQuery &&
-          item.street.toLocaleLowerCase('uk-UA').includes(streetQuery)
-        );
-      });
-
-      // Якщо точний будинок не підтверджений,
-      // показуємо тільки результати пошуку вулиці
-      if (!found.length) {
-        found = nominatimResults;
-        houseNotConfirmed = true;
-      }
-    } else {
-      // Якщо номера будинку немає — об'єднуємо всі сервіси
-      found = geoResults.concat(
-        nominatimResults,
-        photonResults
-      );
+      return null;
     }
 
-    // 5. Залишаємо тільки Київ та область
-    found = found.filter(function(item) {
-      return (
-        Number.isFinite(item.lat) &&
-        Number.isFinite(item.lon) &&
-        isInsideRegion(item.lat, item.lon) &&
-        item.label
-      );
-    });
-
-    // 6. Прибираємо дублікати
-    const unique = new Map();
-
-    found.forEach(function(item) {
-      const key =
-        item.lat.toFixed(4) + ',' +
-        item.lon.toFixed(4);
-
-      if (!unique.has(key)) {
-        unique.set(key, item);
-      }
-    });
-
-    found = Array.from(unique.values()).slice(0, 20);
-
-    // 7. Якщо нічого не знайдено
-    if (!found.length) {
-      setStatus(
-        requestedHouse
-          ? 'Не вдалося підтвердити точний номер будинку. Спробуйте інше написання адреси.'
-          : 'Не вдалося знайти адресу. Спробуйте коротшу назву.'
-      );
-      return;
-    }
-
-    // 8. Відображення вибраного місця
-    function showSearchResult(item) {
+    // Автоматично показуємо знайдене місце
+    function showSelectedPlace(item, message) {
       if (mode === 'view') {
         if (searchAddress.highlight) {
           map.removeLayer(searchAddress.highlight);
@@ -1129,63 +1134,146 @@ async function searchAddress() {
 
         map.setView([item.lat, item.lon], 18);
 
-        setStatus('🔎 Знайдено: ' + item.label);
+        setStatus(message + ' ' + item.label);
         return;
       }
 
       choosePlace(item.lat, item.lon, item.label);
+      setStatus(message);
     }
 
-    // 9. Показуємо результати
-    resultsBox.innerHTML = '';
+    let selectedPlace = null;
+    let resultMessage = '';
 
-    found.forEach(function(item) {
-      const button = document.createElement('button');
+    // Якщо номер будинку не введений — шукаємо вулицю
+    if (!requestedHouse) {
+      const streetResult = await findStreet();
 
-      button.type = 'button';
-      button.className = 'result';
-      button.textContent = item.label;
+      if (streetResult) {
+        selectedPlace = streetResult;
+        resultMessage = '🔎 Знайдено вулицю:';
+      }
 
-      button.addEventListener('click', function() {
-        showSearchResult(item);
+    } else {
+      // 1. Спочатку шукаємо точний номер, включно з літерою
+      setStatus('Перевіряємо будинок ' + requestedHouse + '...');
 
-        if (houseNotConfirmed) {
-          setStatus(
-            '⚠️ Точний номер будинку не підтверджено. Показано місце на вулиці.'
-          );
+      selectedPlace = await findExactHouse(requestedHouse);
+
+      if (selectedPlace) {
+        resultMessage = '✅ Знайдено точний номер будинку:';
+
+      } else {
+        // 2. Якщо є літера — перевіряємо номер без літери
+        const baseHouseMatch = requestedHouse.match(/^(\d+)/);
+        const baseHouse = baseHouseMatch
+          ? baseHouseMatch[1]
+          : '';
+
+        if (!baseHouse) {
+          throw new Error('Не вдалося розпізнати номер будинку');
         }
 
-        resultsBox.style.display = 'none';
-        resultsBox.innerHTML = '';
-      });
+        if (requestedHouse !== baseHouse) {
+          setStatus('Точного номера немає. Перевіряємо номер без літери...');
 
-      resultsBox.appendChild(button);
-    });
+          selectedPlace = await findExactHouse(baseHouse);
 
-    if (found.length === 1) {
-      showSearchResult(found[0]);
+          if (selectedPlace) {
+            resultMessage =
+              '⚠️ Будинок ' + requestedHouse +
+              ' не знайдено. Показано будинок ' + baseHouse + ':';
+          }
+        }
 
-      if (houseNotConfirmed) {
-        setStatus(
-          '⚠️ Точний номер будинку не підтверджено. Показано місце на вулиці.'
-        );
+        // 3. Якщо немає і базового номера —
+        // шукаємо найближчі номери за числовою відстанню
+        if (!selectedPlace) {
+          const requestedNumber = Number(baseHouse);
+
+          for (let distance = 1; distance <= 10; distance++) {
+            const candidates = [
+              requestedNumber - distance,
+              requestedNumber + distance
+            ].filter(function(number) {
+              return number > 0;
+            });
+
+            for (const candidate of candidates) {
+              setStatus(
+                'Будинок ' + requestedHouse +
+                ' не знайдено. Перевіряємо номер ' + candidate + '...'
+              );
+
+              const foundHouse = await findExactHouse(
+                String(candidate)
+              );
+
+              if (foundHouse) {
+                selectedPlace = foundHouse;
+
+                resultMessage =
+                  '⚠️ Будинок ' + requestedHouse +
+                  ' не знайдено. Показано найближчий знайдений номер ' +
+                  candidate + ':';
+
+                break;
+              }
+            }
+
+            if (selectedPlace) {
+              break;
+            }
+          }
+        }
+
+        // 4. Якщо жодного будинку не знайдено —
+        // шукаємо саму вулицю
+        if (!selectedPlace) {
+          setStatus('Будинок не знайдено. Шукаємо саму вулицю...');
+
+          const streetResult = await findStreet();
+
+          if (streetResult) {
+            selectedPlace = streetResult;
+
+            resultMessage =
+              '⚠️ Будинок ' + requestedHouse +
+              ' не знайдено. Позначку поставлено на вулиці:';
+          }
+        }
       }
-    } else {
-      resultsBox.style.display = 'block';
-
-      setStatus(
-        houseNotConfirmed
-          ? '⚠️ Точний номер будинку не підтверджено. Виберіть знайдений варіант вулиці.'
-          : 'Знайдено варіантів: ' + found.length +
-            '. Виберіть потрібну адресу.'
-      );
     }
+
+    // Якщо не знайшли ні будинок, ні вулицю
+    if (!selectedPlace) {
+      setStatus(
+        'Не вдалося знайти цю адресу або підтвердити потрібну вулицю. Спробуйте інше написання.'
+      );
+      return;
+    }
+
+    // Перевіряємо координати перед встановленням
+    if (
+      !Number.isFinite(selectedPlace.lat) ||
+      !Number.isFinite(selectedPlace.lon) ||
+      !isInsideRegion(selectedPlace.lat, selectedPlace.lon)
+    ) {
+      setStatus('Знайдене місце знаходиться за межами Києва та області.');
+      return;
+    }
+
+    // Автоматично встановлюємо позначку без списку варіантів
+    showSelectedPlace(selectedPlace, resultMessage);
+
+    resultsBox.style.display = 'none';
+    resultsBox.innerHTML = '';
 
   } catch (error) {
     console.error('Помилка пошуку:', error);
 
     setStatus(
-      'Пошук тимчасово недоступний. Спробуйте пізніше.'
+      'Пошук тимчасово недоступний. Спробуйте ще раз.'
     );
 
   } finally {
