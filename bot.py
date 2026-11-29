@@ -95,6 +95,36 @@ def download_map_geopackage():
 
         print(f"MAP GEOPACKAGE DOWNLOAD ERROR: {error}")
 
+def inspect_map_geopackage():
+    if not os.path.exists(MAP_GPKG):
+        print("MAP GEOPACKAGE NOT FOUND ❌")
+        return
+
+    try:
+        with sqlite3.connect(MAP_GPKG) as db:
+            tables = db.execute("""
+                SELECT table_name, data_type
+                FROM gpkg_contents
+            """).fetchall()
+
+            print("MAP GEOPACKAGE TABLES:", tables)
+
+            for table_name, data_type in tables:
+                safe_name = table_name.replace('"', '""')
+
+                columns = db.execute(
+                    f'PRAGMA table_info("{safe_name}")'
+                ).fetchall()
+
+                print(
+                    "MAP TABLE COLUMNS:",
+                    table_name,
+                    [column[1] for column in columns]
+                )
+
+    except Exception as error:
+        print("MAP GEOPACKAGE INSPECT ERROR:", repr(error))
+
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
 
@@ -1111,6 +1141,7 @@ async def geocode_address(request):
 async def start_map_server():
     init_map_db()
     download_map_geopackage()
+    inspect_map_geopackage()
 
     app = web.Application(
         middlewares=[map_cors_middleware]
