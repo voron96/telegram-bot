@@ -374,6 +374,8 @@ searchPanel.addEventListener('click', function(event) {
   event.stopPropagation();
 });
   
+searchPanel.style.display = 'none';
+  
 // ==================================================
 // 3. СТАН
 // ==================================================
@@ -1203,16 +1205,6 @@ async function findExactHouse(houseNumber) {
     searchButton.disabled = false;
   }
 }
-
-// Запуск пошуку кнопкою
-searchButton.addEventListener('click', searchAddress);
-
-// Запуск пошуку клавішею Enter
-addressInput.addEventListener('keydown', function(event) {
-  if (event.key === 'Enter') {
-    searchAddress();
-  }
-});
 
 // Запуск пошуку кнопкою
 searchButton.addEventListener('click', searchAddress);
