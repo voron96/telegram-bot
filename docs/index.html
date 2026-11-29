@@ -1047,38 +1047,54 @@ async function searchAddress() {
       }).filter(validCoordinates);
     }
 
-    // Шукаємо точний номер у всіх трьох базах
-    async function findExactHouse(houseNumber) {
-      const searchText = streetQuery + ' ' + houseNumber;
+    
+// Шукаємо будинок за цифрами номера, ігноруючи літеру після них
+async function findExactHouse(houseNumber) {
 
-      const services = [
-        searchGeoapify,
-        searchNominatim,
-        searchPhoton
-      ];
+  function getNumericHouseNumber(value) {
+    const match = String(value || '')
+      .trim()
+      .match(/^(\d+(?:\/\d+)?)/);
 
-      for (const service of services) {
-        try {
-          const results = await service(searchText);
+    return match ? match[1] : '';
+  }
 
-          const exact = results.find(function(item) {
-            return (
-              item.housenumber === houseNumber.toLowerCase() &&
-              streetMatches(item)
-            );
-          });
+  const numericHouse = getNumericHouseNumber(houseNumber);
 
-          if (exact) {
-            return exact;
-          }
+  if (!numericHouse) {
+    return null;
+  }
 
-        } catch (error) {
-          console.warn('Помилка адресного сервісу:', error);
-        }
+  const searchText = streetQuery + ' ' + numericHouse;
+
+  const services = [
+    searchGeoapify,
+    searchNominatim,
+    searchPhoton
+  ];
+
+  for (const service of services) {
+    try {
+      const results = await service(searchText);
+
+      const found = results.find(function(item) {
+        return (
+          getNumericHouseNumber(item.housenumber) === numericHouse &&
+          streetMatches(item)
+        );
+      });
+
+      if (found) {
+        return found;
       }
 
-      return null;
+    } catch (error) {
+      console.warn('Помилка адресного сервісу:', error);
     }
+  }
+
+  return null;
+}
 
     // Пошук самої вулиці, якщо номер не введено
     async function findStreet() {
