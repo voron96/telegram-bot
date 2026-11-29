@@ -2213,7 +2213,7 @@ async def start_map_server():
     app.router.add_post("/api/markers", save_map_marker)
     app.router.add_options("/api/markers", map_options)
 
-    app.router.add_post("/api/map-request-access", map_request_access)
+    app.router.add_post("/api/map-request-access", check_map_request_access)
     app.router.add_options("/api/map-request-access", map_options)
 
     app.router.add_post("/api/admin/unlock", admin_unlock)
