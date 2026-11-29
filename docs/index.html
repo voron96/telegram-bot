@@ -1368,42 +1368,43 @@ async function searchAddress() {
           }
         }
 
-        // 3. Якщо немає потрібного номера —
-        // шукаємо найближчі номери за числовою відстанню
+        
+        // 3. Шукаємо найближчі номери в заданому порядку:
+        // 4А → 4 → 3 → 5 → 2 → 6
         if (!selectedPlace) {
+          const nearbyNumbers = [];
+
+          if (hasLetterSuffix) {
+            nearbyNumbers.push(baseHouse);
+          }
+
           const requestedNumber = Number(baseHouse);
 
-          for (let distance = 1; distance <= 10; distance++) {
-            const candidates = [
-              requestedNumber - distance,
-              requestedNumber + distance
-            ].filter(function(number) {
-              return number > 0;
-            });
+          nearbyNumbers.push(
+            String(requestedNumber - 1),
+            String(requestedNumber + 1),
+            String(requestedNumber - 2),
+            String(requestedNumber + 2)
+          );
 
-            for (const candidate of candidates) {
-              setStatus(
-                'Будинок ' + requestedHouse +
-                ' не знайдено. Перевіряємо номер ' + candidate + '...'
-              );
+          for (const candidate of nearbyNumbers) {
+            if (Number(candidate) <= 0) continue;
 
-              const foundHouse = await findExactHouse(
-                String(candidate)
-              );
+            setStatus(
+              'Будинок ' + requestedHouse +
+              ' не знайдено. Перевіряємо будинок ' + candidate + '...'
+            );
 
-              if (foundHouse) {
-                selectedPlace = foundHouse;
+            const foundHouse = await findExactHouse(candidate);
 
-                resultMessage =
-                  '⚠️ Будинок ' + requestedHouse +
-                  ' не знайдено. Показано найближчий знайдений номер ' +
-                  candidate + ':';
+            if (foundHouse) {
+              selectedPlace = foundHouse;
 
-                break;
-              }
-            }
+              resultMessage =
+                '⚠️ Будинок ' + requestedHouse +
+                ' не знайдено. Показано найближчий знайдений будинок ' +
+                candidate + ':';
 
-            if (selectedPlace) {
               break;
             }
           }
