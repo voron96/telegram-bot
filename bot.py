@@ -13,6 +13,7 @@ from telegram.ext import (
     CallbackQueryHandler,
     filters,
 )
+import urllib.request
 import aiohttp
 import inspect
 import os
@@ -27,7 +28,6 @@ import hashlib
 from urllib.parse import parse_qsl
 from aiohttp import web
 from datetime import datetime, timedelta
-
 
 # ================= НАЛАШТУВАННЯ =================
 
@@ -54,9 +54,46 @@ daily_message_id = None
 
 MAP_DB = "/data/markers.db"
 MAP_PORT = int(os.getenv("PORT", "8080"))
+MAP_GPKG = "/data/kyiv_addresses.gpkg"
 MAP_WEBAPP_URL = "https://voron96.github.io/telegram-bot/"
 MAP_START_PHOTO_URL = "https://voron96.github.io/telegram-bot/map-start.png"
 
+def download_map_geopackage():
+    if os.path.exists(MAP_GPKG) and os.path.getsize(MAP_GPKG) > 10_000_000:
+        print("MAP GEOPACKAGE ALREADY EXISTS ✅")
+        return
+
+    url = "https://github.com/voron96/telegram-bot/releases/download/v1.0.0/planet_30.181.50.313_30.867.50.586.gpkg"
+    temp_file = MAP_GPKG + ".part"
+
+    print("DOWNLOADING MAP GEOPACKAGE...")
+
+    try:
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": "PartTimeJobHub"}
+        )
+
+        with urllib.request.urlopen(request, timeout=60) as response:
+            with open(temp_file, "wb") as file:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    file.write(chunk)
+
+        if os.path.getsize(temp_file) < 10_000_000:
+            raise Exception("Downloaded file is too small")
+
+        os.replace(temp_file, MAP_GPKG)
+
+        print("MAP GEOPACKAGE DOWNLOADED ✅")
+
+    except Exception as error:
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
+
+        print(f"MAP GEOPACKAGE DOWNLOAD ERROR: {error}")
 
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
@@ -1073,6 +1110,7 @@ async def geocode_address(request):
 
 async def start_map_server():
     init_map_db()
+    download_map_geopackage()
 
     app = web.Application(
         middlewares=[map_cors_middleware]
@@ -1149,8 +1187,6 @@ async def start_map_server():
     print(f"MAP SERVER STARTED ON PORT {MAP_PORT} ✅")
 
     return runner
-
-# ================= ПІДРАХУНОК ЕМОДЗІ =================
 
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
