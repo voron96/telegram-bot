@@ -1100,32 +1100,38 @@ async function findExactHouse(houseNumber) {
 }
 
     // Пошук самої вулиці, якщо номер не введено
-    async function findStreet() {
-      const services = [
-        searchGeoapify,
-        searchNominatim,
-        searchPhoton
-      ];
+async function findStreet() {
+  const services = [
+    searchGeoapify,
+    searchNominatim,
+    searchPhoton
+  ];
 
-      for (const service of services) {
-        try {
-          const results = await service(streetQuery);
+  for (const service of services) {
+    try {
+      const results = await service(streetQuery);
 
-          const found = results.find(function(item) {
-            return streetMatches(item);
-          });
+      // Залишаємо тільки результати з потрібною назвою вулиці
+      const matching = results.filter(function(item) {
+        return streetMatches(item);
+      });
 
-          if (found) {
-            return found;
-          }
+      // Не беремо випадковий будинок з цієї вулиці
+      const found = matching.find(function(item) {
+        return !item.housenumber;
+      });
 
-        } catch (error) {
-          console.warn('Помилка пошуку вулиці:', error);
-        }
+      if (found) {
+        return found;
       }
 
-      return null;
+    } catch (error) {
+      console.warn('Помилка пошуку вулиці:', error);
     }
+  }
+
+  return null;
+}
 
     // Показуємо знайдену адресу
     function showSelectedPlace(item, message) {
@@ -1156,43 +1162,61 @@ async function findExactHouse(houseNumber) {
       setStatus(message);
     }
 
-    let selectedPlace = null;
+    
+let selectedPlace = null;
 
-    if (requestedHouse) {
+if (requestedHouse) {
+  setStatus(
+    'Перевіряємо будинок ' + requestedHouse +
+    ' у трьох адресних базах...'
+  );
+
+  // Спочатку шукаємо точний номер будинку
+  selectedPlace = await findExactHouse(requestedHouse);
+
+  if (selectedPlace) {
+    showSelectedPlace(
+      selectedPlace,
+      '✅ Знайдено точний номер будинку:'
+    );
+
+  } else {
+    // Якщо будинку немає — шукаємо саму вулицю
+    setStatus(
+      'Будинок ' + requestedHouse +
+      ' не знайдено. Шукаємо саму вулицю...'
+    );
+
+    selectedPlace = await findStreet();
+
+    if (!selectedPlace) {
       setStatus(
-        'Перевіряємо будинок ' + requestedHouse +
-        ' у трьох адресних базах...'
+        'Не вдалося знайти ні будинок ' +
+        requestedHouse + ', ні саму вулицю.'
       );
-
-      selectedPlace = await findExactHouse(requestedHouse);
-
-      if (!selectedPlace) {
-        setStatus(
-          'Будинок ' + requestedHouse +
-          ' не знайдено в адресних базах. ' +
-          'Спробуйте інше написання або перевірте адресу.'
-        );
-        return;
-      }
-
-      showSelectedPlace(
-        selectedPlace,
-        '✅ Знайдено точний номер будинку:'
-      );
-
-    } else {
-      selectedPlace = await findStreet();
-
-      if (!selectedPlace) {
-        setStatus('Не вдалося знайти цю вулицю.');
-        return;
-      }
-
-      showSelectedPlace(
-        selectedPlace,
-        '🔎 Знайдено вулицю:'
-      );
+      return;
     }
+
+    showSelectedPlace(
+      selectedPlace,
+      '⚠️ Будинок ' + requestedHouse +
+      ' не знайдено. Показуємо вулицю:'
+    );
+  }
+
+} else {
+  selectedPlace = await findStreet();
+
+  if (!selectedPlace) {
+    setStatus('Не вдалося знайти цю вулицю.');
+    return;
+  }
+
+  showSelectedPlace(
+    selectedPlace,
+    '🔎 Знайдено вулицю:'
+  );
+}
 
   } catch (error) {
     console.error('Помилка пошуку:', error);
