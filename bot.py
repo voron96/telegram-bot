@@ -103,38 +103,44 @@ def inspect_map_geopackage():
     try:
         with sqlite3.connect(MAP_GPKG) as db:
 
-            # Кількість об'єктів
-            for table in ["points", "lines", "multipolygons"]:
-                count = db.execute(
-                    f'SELECT COUNT(*) FROM "{table}"'
-                ).fetchone()[0]
+            # Кількість адресних об'єктів
+            for table in ["points", "multipolygons"]:
+                count = db.execute(f"""
+                    SELECT COUNT(*)
+                    FROM "{table}"
+                    WHERE other_tags LIKE '%addr:housenumber%'
+                       OR other_tags LIKE '%addr:street%'
+                       OR other_tags LIKE '%addr:full%'
+                """).fetchone()[0]
 
-                print("MAP OBJECT COUNT:", table, count)
+                print("MAP ADDRESS COUNT:", table, count)
 
-            # Приклади адресних точок
+            # Приклади адрес у точках
             points = db.execute("""
-                SELECT name, address
+                SELECT name, other_tags
                 FROM points
-                WHERE address IS NOT NULL
-                   OR name IS NOT NULL
+                WHERE other_tags LIKE '%addr:housenumber%'
+                   OR other_tags LIKE '%addr:street%'
+                   OR other_tags LIKE '%addr:full%'
                 LIMIT 15
             """).fetchall()
 
-            print("MAP POINT SAMPLES:", points)
+            print("MAP ADDRESS POINTS:", points)
 
-            # Приклади назв вулиць
-            streets = db.execute("""
-                SELECT name, highway
-                FROM lines
-                WHERE name IS NOT NULL
+            # Приклади адрес будівель
+            buildings = db.execute("""
+                SELECT name, building, other_tags
+                FROM multipolygons
+                WHERE other_tags LIKE '%addr:housenumber%'
+                   OR other_tags LIKE '%addr:street%'
+                   OR other_tags LIKE '%addr:full%'
                 LIMIT 15
             """).fetchall()
 
-            print("MAP STREET SAMPLES:", streets)
+            print("MAP ADDRESS BUILDINGS:", buildings)
 
     except Exception as error:
         print("MAP GEOPACKAGE INSPECT ERROR:", repr(error))
-
 
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
