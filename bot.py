@@ -102,28 +102,39 @@ def inspect_map_geopackage():
 
     try:
         with sqlite3.connect(MAP_GPKG) as db:
-            tables = db.execute("""
-                SELECT table_name, data_type
-                FROM gpkg_contents
+
+            # Кількість об'єктів
+            for table in ["points", "lines", "multipolygons"]:
+                count = db.execute(
+                    f'SELECT COUNT(*) FROM "{table}"'
+                ).fetchone()[0]
+
+                print("MAP OBJECT COUNT:", table, count)
+
+            # Приклади адресних точок
+            points = db.execute("""
+                SELECT name, address
+                FROM points
+                WHERE address IS NOT NULL
+                   OR name IS NOT NULL
+                LIMIT 15
             """).fetchall()
 
-            print("MAP GEOPACKAGE TABLES:", tables)
+            print("MAP POINT SAMPLES:", points)
 
-            for table_name, data_type in tables:
-                safe_name = table_name.replace('"', '""')
+            # Приклади назв вулиць
+            streets = db.execute("""
+                SELECT name, highway
+                FROM lines
+                WHERE name IS NOT NULL
+                LIMIT 15
+            """).fetchall()
 
-                columns = db.execute(
-                    f'PRAGMA table_info("{safe_name}")'
-                ).fetchall()
-
-                print(
-                    "MAP TABLE COLUMNS:",
-                    table_name,
-                    [column[1] for column in columns]
-                )
+            print("MAP STREET SAMPLES:", streets)
 
     except Exception as error:
         print("MAP GEOPACKAGE INSPECT ERROR:", repr(error))
+
 
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
