@@ -952,16 +952,27 @@ async function searchAddress() {
       const data = await response.json();
 
       return (data.results || []).map(function(item) {
-        return {
-          lat: Number(item.lat),
-          lon: Number(item.lon),
-          label: item.formatted || searchText,
-          street: item.street || '',
-          housenumber: String(item.housenumber || '').toLowerCase()
-        };
-      }).filter(validCoordinates);
+  return {
+    lat: Number(item.lat),
+    lon: Number(item.lon),
+    label: item.formatted || searchText,
+    street: item.street || '',
+    housenumber: String(item.housenumber || '').toLowerCase(),
+    city: item.city || '',
+    resultType: item.result_type || '',
+    countryCode: item.country_code || ''
+  };
+}).filter(function(item) {
+  return (
+    validCoordinates(item) &&
+    (
+      !item.city ||
+      /^(київ|киев|kyiv|kiev)$/i.test(item.city.trim())
+    )
+  );
+});
     }
-
+    
     // 2. Nominatim
     async function searchNominatim(searchText) {
       const params = new URLSearchParams({
