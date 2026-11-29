@@ -935,6 +935,7 @@ async function searchAddress() {
       );
     }
 
+    
     // 1. Geoapify
     async function searchGeoapify(searchText) {
       const params = new URLSearchParams({
@@ -952,27 +953,38 @@ async function searchAddress() {
       const data = await response.json();
 
       return (data.results || []).map(function(item) {
-  return {
-    lat: Number(item.lat),
-    lon: Number(item.lon),
-    label: item.formatted || searchText,
-    street: item.street || '',
-    housenumber: String(item.housenumber || '').toLowerCase(),
-    city: item.city || '',
-    resultType: item.result_type || '',
-    countryCode: item.country_code || ''
-  };
-}).filter(function(item) {
-  return (
-    validCoordinates(item) &&
-    (
-      !item.city ||
-      /^(київ|киев|kyiv|kiev)$/i.test(item.city.trim())
-    )
-  );
-});
+        return {
+          lat: Number(item.lat),
+          lon: Number(item.lon),
+          label: item.formatted || searchText,
+          street: item.street || '',
+          housenumber: String(item.housenumber || '').toLowerCase(),
+          city: item.city || '',
+          state: item.state || '',
+          county: item.county || '',
+          suburb: item.suburb || '',
+          resultType: item.result_type || '',
+          countryCode: item.country_code || ''
+        };
+      }).filter(function(item) {
+        const city = item.city.trim().toLowerCase();
+        const state = item.state.trim().toLowerCase();
+        const county = item.county.trim().toLowerCase();
+        const suburb = item.suburb.trim().toLowerCase();
+
+        const isKyiv =
+          /^(київ|киев|kyiv|kiev)$/.test(city) ||
+          /^(київ|киев|kyiv|kiev)$/.test(county) ||
+          /^(київ|киев|kyiv|kiev)$/.test(state);
+
+        const isOtherSettlement =
+          /вишневе|вишневое|vyshneve|крюківщина|крюковщина|kriukivshchyna/i
+            .test(city + ' ' + suburb);
+
+        return validCoordinates(item) && isKyiv && !isOtherSettlement;
+      });
     }
-    
+
     // 2. Nominatim
     async function searchNominatim(searchText) {
       const params = new URLSearchParams({
@@ -1010,9 +1022,38 @@ async function searchAddress() {
             '',
           housenumber: String(
             address.house_number || ''
-          ).toLowerCase()
+          ).toLowerCase(),
+          city:
+            address.city ||
+            address.town ||
+            address.village ||
+            address.municipality ||
+            '',
+          state: address.state || '',
+          county: address.county || '',
+          suburb:
+            address.suburb ||
+            address.city_district ||
+            '',
+          countryCode: address.country_code || ''
         };
-      }).filter(validCoordinates);
+      }).filter(function(item) {
+        const city = item.city.trim().toLowerCase();
+        const state = item.state.trim().toLowerCase();
+        const county = item.county.trim().toLowerCase();
+        const suburb = item.suburb.trim().toLowerCase();
+
+        const isKyiv =
+          /^(київ|киев|kyiv|kiev)$/.test(city) ||
+          /^(київ|киев|kyiv|kiev)$/.test(county) ||
+          /^(київ|киев|kyiv|kiev)$/.test(state);
+
+        const isOtherSettlement =
+          /вишневе|вишневое|vyshneve|крюківщина|крюковщина|kriukivshchyna/i
+            .test(city + ' ' + suburb);
+
+        return validCoordinates(item) && isKyiv && !isOtherSettlement;
+      });
     }
 
     // 3. Photon
