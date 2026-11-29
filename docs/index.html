@@ -992,9 +992,12 @@ async function searchAddress() {
         );
       });
     }
-
-    // Знаходимо саме потрібний будинок
+    
+    // Знаходимо саме потрібний будинок через три пошукові сервіси
     async function findExactHouse(houseNumber) {
+      const requestedNumber = String(houseNumber).toLowerCase();
+
+      // 1. Geoapify
       for (const streetVariant of uniqueStreetVariants) {
         try {
           const results = await geoSearch(
@@ -1003,25 +1006,144 @@ async function searchAddress() {
 
           const foundHouse = results.find(function(item) {
             return (
-              item.housenumber === houseNumber.toLowerCase() &&
+              item.housenumber === requestedNumber &&
               streetMatches(item)
             );
           });
 
           if (foundHouse) {
+            console.log('Будинок знайдено через Geoapify:', foundHouse);
+            return foundHouse;
+          }
+        } catch (error) {
+          console.warn('Geoapify: помилка пошуку будинку:', error);
+        }
+      }
+
+      // 2. Nominatim
+      for (const streetVariant of uniqueStreetVariants) {
+        try {
+          const params = new URLSearchParams({
+            q: streetVariant + ' ' + houseNumber + ', Київ, Україна',
+            format: 'jsonv2',
+            addressdetails: '1',
+            limit: '20',
+            countrycodes: 'ua',
+            'accept-language': 'uk'
+          });
+
+          const response = await fetch(
+            'https://nominatim.openstreetmap.org/search?' +
+            params.toString()
+          );
+
+          if (!response.ok) continue;
+
+          const data = await response.json();
+
+          const results = data.map(function(item) {
+            const address = item.address || {};
+
+            return {
+              lat: Number(item.lat),
+              lon: Number(item.lon),
+              label: item.display_name || '',
+              street:
+                address.road ||
+                address.pedestrian ||
+                address.residential ||
+                address.street ||
+                '',
+              housenumber: String(
+                address.house_number || ''
+              ).toLowerCase()
+            };
+          });
+
+          const foundHouse = results.find(function(item) {
+            return (
+              item.housenumber === requestedNumber &&
+              Number.isFinite(item.lat) &&
+              Number.isFinite(item.lon) &&
+              isInsideRegion(item.lat, item.lon) &&
+              streetMatches(item)
+            );
+          });
+
+          if (foundHouse) {
+            console.log('Будинок знайдено через Nominatim:', foundHouse);
             return foundHouse;
           }
 
         } catch (error) {
-          console.warn(
-            'Помилка пошуку будинку:',
-            streetVariant,
-            houseNumber,
-            error
-          );
+          console.warn('Nominatim: помилка пошуку будинку:', error);
         }
       }
 
+      // 3. Photon
+      for (const streetVariant of uniqueStreetVariants) {
+        try {
+          const params = new URLSearchParams({
+            q: streetVariant + ' ' + houseNumber,
+            lat: '50.4501',
+            lon: '30.5234',
+            limit: '30',
+            lang: 'default',
+            countrycode: 'UA',
+            bbox: '29.15,49.15,32.25,51.85'
+          });
+
+          const response = await fetch(
+            'https://photon.komoot.io/api/?' +
+            params.toString()
+          );
+
+          if (!response.ok) continue;
+
+          const data = await response.json();
+
+          const results = (data.features || []).map(function(feature) {
+            const coordinates = feature.geometry.coordinates;
+            const p = feature.properties || {};
+
+            return {
+              lat: Number(coordinates[1]),
+              lon: Number(coordinates[0]),
+              label: [
+                p.name,
+                p.street,
+                p.housenumber,
+                p.city,
+                p.locality
+              ].filter(Boolean).join(', '),
+              street: p.street || '',
+              housenumber: String(
+                p.housenumber || ''
+              ).toLowerCase()
+            };
+          });
+
+          const foundHouse = results.find(function(item) {
+            return (
+              item.housenumber === requestedNumber &&
+              Number.isFinite(item.lat) &&
+              Number.isFinite(item.lon) &&
+              isInsideRegion(item.lat, item.lon) &&
+              streetMatches(item)
+            );
+          });
+
+          if (foundHouse) {
+            console.log('Будинок знайдено через Photon:', foundHouse);
+            return foundHouse;
+          }
+
+        } catch (error) {
+          console.warn('Photon: помилка пошуку будинку:', error);
+        }
+      }
+
+      console.log('Будинок не знайдено в жодному сервісі:', houseNumber);
       return null;
     }
 
