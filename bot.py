@@ -2195,7 +2195,6 @@ def create_background_task(coro):
     task.add_done_callback(background_tasks.discard)
     return task
 
-
 # ================= ЗАПУСК API-СЕРВЕРА =================
 
 async def start_map_server():
@@ -2207,32 +2206,54 @@ async def start_map_server():
         middlewares=[map_cors_middleware]
     )
 
+    # Спільна карта
     app.router.add_get("/api/markers", get_map_markers)
-    app.router.add_get("/api/geocode", geocode_address)
-
     app.router.add_post("/api/markers", save_map_marker)
     app.router.add_options("/api/markers", map_options)
 
-    app.router.add_post("/api/map-request-access", check_map_request_access)
-    app.router.add_options("/api/map-request-access", map_options)
+    # Пошук адрес
+    app.router.add_get("/api/geocode", geocode_address)
 
+    # Перевірка прав на додавання мітки
+    app.router.add_post(
+        "/api/map-request-access",
+        check_map_request_access
+    )
+    app.router.add_options(
+        "/api/map-request-access",
+        map_options
+    )
+
+    # Адміністрування карти
     app.router.add_post("/api/admin/unlock", admin_unlock)
     app.router.add_options("/api/admin/unlock", map_options)
 
-    app.router.add_post("/api/admin/delete-marker", admin_delete_marker)
-    app.router.add_options("/api/admin/delete-marker", map_options)
+    app.router.add_post(
+        "/api/admin/delete-marker",
+        admin_delete_marker
+    )
+    app.router.add_options(
+        "/api/admin/delete-marker",
+        map_options
+    )
 
     runner = web.AppRunner(app)
     await runner.setup()
 
     port = int(os.getenv("PORT", "8080"))
 
-    site = web.TCPSite(runner, "0.0.0.0", port)
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        port
+    )
+
     await site.start()
 
     print(f"MAP SERVER STARTED ON PORT {port} ✅")
 
     return runner
+
 
 # ================= ЗАПУСК БОТА =================
 
@@ -2248,32 +2269,6 @@ async def post_init(app):
     create_background_task(daily_scheduler(app))
     create_background_task(expire_vacancy_buttons(app))
     create_background_task(cleanup_expired_map_requests(app))
-
-
-# ================= ЗУПИНКА БОТА =================
-
-async def post_shutdown(app):
-    global map_runner, map_bot
-
-    for task in list(background_tasks):
-        task.cancel()
-
-    if background_tasks:
-        await asyncio.gather(
-            *background_tasks,
-            return_exceptions=True
-        )
-
-    background_tasks.clear()
-
-    if map_runner:
-        await map_runner.cleanup()
-        map_runner = None
-
-    map_bot = None
-
-    print("MAP SERVER STOPPED ✅")
-
 
 # ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ БОТА ЧЕРЕЗ 3 ГОДИНИ =================
 
