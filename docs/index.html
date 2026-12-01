@@ -888,7 +888,7 @@ async function searchAddress() {
   resultsBox.style.display = 'none';
   resultsBox.innerHTML = '';
 
-  // --------------------------------------------------
+    // --------------------------------------------------
   // 1. НОРМАЛІЗАЦІЯ ТЕКСТУ
   // --------------------------------------------------
 
@@ -903,13 +903,16 @@ async function searchAddress() {
   }
 
   // Прибираємо службові слова на початку запиту.
-  // Важливо: "м." прибирається, але "Макарів" не змінюється.
 
   function cleanQuery(value) {
     return String(value || '')
       .trim()
       .replace(
-        /^(станція метро|станция метро|метро|м\.)\s*/i,
+        /^(станція метро|станция метро|метро)\s*/i,
+        ''
+      )
+      .replace(
+        /^(місто|м\.|село|селище|смт)\s*/i,
         ''
       )
       .replace(
@@ -924,10 +927,18 @@ async function searchAddress() {
       .trim();
   }
 
-  // Чи користувач явно шукає метро?
+  // Визначаємо тип запиту.
 
   const explicitMetro =
-    /^(станція метро|станция метро|метро|м\.)\s*/i
+    /^(станція метро|станция метро|метро)\s*/i
+      .test(originalQuery);
+
+  const explicitCity =
+    /^(місто|м\.|село|селище|смт)\s*/i
+      .test(originalQuery);
+
+  const explicitStreet =
+    /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i
       .test(originalQuery);
 
   const query = cleanQuery(originalQuery) || originalQuery;
@@ -964,7 +975,6 @@ async function searchAddress() {
     );
   }
 
-  
   // --------------------------------------------------
   // 3. GEOAPIFY ЧЕРЕЗ RAILWAY
   // --------------------------------------------------
@@ -1039,7 +1049,7 @@ async function searchAddress() {
       return [];
     }
   }
-
+  
   // --------------------------------------------------
   // 4. NOMINATIM
   // --------------------------------------------------
@@ -1875,7 +1885,7 @@ function findNearbyHouse(results, houseNumber) {
         return normalize(name) === normalize(placeName);
       });
 
-      if (explicitMetro || knownMetro) {
+      if (!explicitCity && !explicitStreet && (explicitMetro || knownMetro)) {
         setStatus('🚇 Шукаємо станцію метро...');
 
         // Спочатку шукаємо саме станцію метро.
@@ -1902,6 +1912,20 @@ function findNearbyHouse(results, houseNumber) {
 
         if (selectedPlace) {
           resultMessage = '🚇 Знайдено станцію метро:';
+        }
+      }
+
+      // --------------------------------------------------
+      // ПОШУК МІСТ І НАСЕЛЕНИХ ПУНКТІВ
+      // --------------------------------------------------
+
+      if (!selectedPlace && !explicitStreet) {
+        setStatus('🏙️ Шукаємо населений пункт...');
+
+        selectedPlace = findSettlement(results);
+
+        if (selectedPlace) {
+          resultMessage = '🏙️ Знайдено населений пункт:';
         }
       }
 
