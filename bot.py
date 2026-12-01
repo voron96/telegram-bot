@@ -2205,126 +2205,60 @@ async def find_location_in_announcement(text):
     else:
         query = f"{place}, Київська область, Україна"
 
+    
     print("AUTO LOCATION SEARCH:", query)
 
-    timeout = aiohttp.ClientTimeout(total=20)
+    # Той самий пошук, який використовує карта
+    port = int(os.getenv("PORT", "8080"))
+    search_url = f"http://127.0.0.1:{port}/api/geocode"
 
-    headers = {
-        "User-Agent": "PartTimeJobHubBot/1.0"
-    }
+    timeout = aiohttp.ClientTimeout(total=25)
 
-    async with aiohttp.ClientSession(
-        timeout=timeout,
-        headers=headers
-    ) as session:
-        
-        # 1. Пошук через Nominatim
-        try:
-            params = {
-                "q": query,
-                "format": "jsonv2",
-                "addressdetails": 1,
-                "namedetails": 1,
-                "extratags": 1,
-                "limit": 20,
-                "countrycodes": "ua",
-                "bounded": 1,
-                "viewbox": "29.15,51.85,32.25,49.15",
-                "accept-language": "uk"
-            }
-
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
-                "https://nominatim.openstreetmap.org/search",
-                params=params
+                search_url,
+                params={"text": query}
             ) as response:
 
-                if response.status == 200:
-                    results = await response.json()
+                if response.status != 200:
+                    print("MAP SEARCH ERROR:", response.status)
+                    return None
 
-                    if results:
-                        item = results[0]
+                data = await response.json(
+                    content_type=None
+                )
 
-                        lat = float(item["lat"])
-                        lon = float(item["lon"])
+        results = data.get("results", [])
 
-                        name = (
-                            item.get("name")
-                            or item.get("display_name")
-                            or place
-                        )
+        if not results:
+            print("MAP SEARCH: результатів немає")
+            return None
 
-                        print(
-                            "✅ NOMINATIM FOUND:",
-                            name,
-                            lat,
-                            lon
-                        )
+        # Беремо перший результат пошуку карти
+        item = results[0]
 
-                        return {
-                            "name": name,
-                            "latitude": lat,
-                            "longitude": lon
-                        }
+        lat = float(item["lat"])
+        lon = float(item["lon"])
 
-                print("NOMINATIM: результатів немає")
+        name = (
+            item.get("formatted")
+            or item.get("street")
+            or item.get("name")
+            or place
+        )
 
-        except Exception as error:
-            print("NOMINATIM ERROR:", repr(error))
+        print("MAP SEARCH CONFIRMED:", name, lat, lon)
 
-        # 2. Якщо Nominatim не повернув результат — Photon
-        try:
-            params = {
-                "q": query,
-                "lat": 50.4501,
-                "lon": 30.5234,
-                "limit": 20,
-                "lang": "uk",
-                "bbox": "29.15,49.15,32.25,51.85"
-            }
+        return {
+            "name": name,
+            "latitude": lat,
+            "longitude": lon
+        }
 
-            async with session.get(
-                "https://photon.komoot.io/api/",
-                params=params
-            ) as response:
-
-                if response.status == 200:
-                    data = await response.json()
-                    features = data.get("features", [])
-
-                    if features:
-                        item = features[0]
-                        coordinates = item["geometry"]["coordinates"]
-                        properties = item.get("properties", {})
-
-                        lon = float(coordinates[0])
-                        lat = float(coordinates[1])
-
-                        name = (
-                            properties.get("name")
-                            or properties.get("street")
-                            or place
-                        )
-
-                        print(
-                            "✅ PHOTON FOUND:",
-                            name,
-                            lat,
-                            lon
-                        )
-
-                        return {
-                            "name": name,
-                            "latitude": lat,
-                            "longitude": lon
-                        }
-
-                print("PHOTON: результатів немає")
-
-        except Exception as error:
-            print("PHOTON ERROR:", repr(error))
-
-    print("AUTO LOCATION: пошук не повернув результат")
-    return None
+    except Exception as error:
+        print("MAP SEARCH ERROR:", repr(error))
+        return None
     
 # ================= ЗМІННІ КАРТИ =================
 
