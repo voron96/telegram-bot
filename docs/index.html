@@ -1730,19 +1730,51 @@ function findNearbyHouse(results, houseNumber) {
         }
 
         // Якщо точного будинку немає,
-        // шукаємо найближчий номер у межах ±4.
+        // окремо шукаємо сусідні номери.
 
-        if (!selectedPlace) {
-          selectedPlace = findNearbyHouse(
-            results,
-            requestedHouse
-          );
+        if (!selectedPlace && /^\d+$/.test(requestedHouse)) {
+          const houseNumber = Number(requestedHouse);
 
-          if (selectedPlace) {
-            resultMessage =
-              '⚠️ Будинок №' + requestedHouse +
-              ' не знайдено. Показано найближчий будинок №' +
-              selectedPlace.housenumber + ':';
+          const nearbyNumbers = [
+            houseNumber - 1,
+            houseNumber + 1,
+            houseNumber - 2,
+            houseNumber + 2,
+            houseNumber - 3,
+            houseNumber + 3,
+            houseNumber - 4,
+            houseNumber + 4
+          ];
+
+          for (const number of nearbyNumbers) {
+            if (number <= 0) continue;
+
+            setStatus('Шукаємо будинок №' + number + '...');
+
+            // Робимо окремі запити до Geoapify та Photon.
+            const nearbyResponses = await Promise.all([
+              searchGeoapify(placeName + ' ' + number + ', Київ'),
+              searchPhoton(placeName + ' ' + number + ', Київ')
+            ]);
+
+            const nearbyResults = [
+              ...nearbyResponses[0],
+              ...nearbyResponses[1]
+            ];
+
+            selectedPlace = findExactHouse(
+              nearbyResults,
+              String(number)
+            );
+
+            if (selectedPlace) {
+              resultMessage =
+                '⚠️ Будинок №' + requestedHouse +
+                ' не знайдено. Показано найближчий будинок №' +
+                number + ':';
+
+              break;
+            }
           }
         }
 
