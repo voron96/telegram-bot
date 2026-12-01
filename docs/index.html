@@ -1214,10 +1214,12 @@ async function searchAddress() {
       ...responses[2]
     ];
 
-    // Прибираємо дублікати з однаковими координатами.
+    
+    // Прибираємо дублікати, але зберігаємо
+    // додаткові дані з усіх трьох джерел.
 
     const uniqueResults = [];
-    const seen = new Set();
+    const seen = new Map();
 
     for (const item of allResults) {
       const key =
@@ -1225,8 +1227,26 @@ async function searchAddress() {
         item.lon.toFixed(5);
 
       if (!seen.has(key)) {
-        seen.add(key);
-        uniqueResults.push(item);
+        seen.set(key, uniqueResults.length);
+        uniqueResults.push({ ...item });
+      } else {
+        const existing = uniqueResults[seen.get(key)];
+
+        for (const field of Object.keys(item)) {
+          const oldValue = existing[field];
+          const newValue = item[field];
+
+          if (
+            (oldValue === undefined ||
+             oldValue === null ||
+             oldValue === '') &&
+            newValue !== undefined &&
+            newValue !== null &&
+            newValue !== ''
+          ) {
+            existing[field] = newValue;
+          }
+        }
       }
     }
 
