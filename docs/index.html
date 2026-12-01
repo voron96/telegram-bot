@@ -1336,23 +1336,69 @@ async function searchAddress() {
   // --------------------------------------------------
 
   function nameMatches(resultName, requestedName) {
-    const found = normalize(resultName);
-    const wanted = normalize(requestedName);
+  const found = normalize(resultName);
+  const wanted = normalize(requestedName);
 
-    if (!found || !wanted) {
-      return false;
-    }
+  if (!found || !wanted) return false;
+  if (found === wanted) return true;
 
-    if (found === wanted) {
-      return true;
-    }
-
-    return (
-      found.startsWith(wanted + ' ') ||
-      found.endsWith(' ' + wanted) ||
-      found.includes(' ' + wanted + ' ')
-    );
+  // Точний збіг окремого слова або фрази.
+  if (
+    found.startsWith(wanted + ' ') ||
+    found.endsWith(' ' + wanted) ||
+    found.includes(' ' + wanted + ' ')
+  ) {
+    return true;
   }
+
+  // Перевіряємо помилки всередині слова.
+  function isCloseWord(a, b) {
+    if (a === b) return true;
+
+    // Не порівнюємо зовсім різні за довжиною слова.
+    if (Math.abs(a.length - b.length) > 1) return false;
+
+    let differences = 0;
+    let i = 0;
+    let j = 0;
+
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) {
+        i++;
+        j++;
+        continue;
+      }
+
+      differences++;
+
+      if (differences > 1) return false;
+
+      if (a.length > b.length) {
+        i++;
+      } else if (b.length > a.length) {
+        j++;
+      } else {
+        i++;
+        j++;
+      }
+    }
+
+    if (i < a.length || j < b.length) {
+      differences++;
+    }
+
+    return differences <= 1;
+  }
+
+  const foundWords = found.split(' ');
+  const wantedWords = wanted.split(' ');
+
+  return wantedWords.every(function(wantedWord) {
+    return foundWords.some(function(foundWord) {
+      return isCloseWord(foundWord, wantedWord);
+    });
+  });
+}
 
   // --------------------------------------------------
   // 8. ВИЗНАЧЕННЯ ТИПУ ОБ'ЄКТА
