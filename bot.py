@@ -2034,9 +2034,11 @@ async def find_location_in_announcement(text):
         value = re.sub(r"[^\w\s]", " ", value)
         return re.sub(r"\s+", " ", value).strip()
 
+    
     stop_words = {
         "з", "до", "на", "о", "об", "від", "за", "біля",
-        "район", "районі", "метро", "станція", "станції",
+        "у", "в", "і", "та", "район", "районі",
+        "метро", "станція", "станції",
         "робота", "роботи", "потрібні", "потрібен",
         "потрібна", "потрібно", "працівники", "працівник",
         "людина", "людей", "год", "годин", "зміна",
@@ -2044,7 +2046,9 @@ async def find_location_in_announcement(text):
         "адреса", "адресою", "завтра", "сьогодні",
         "робочі", "різноробочі", "вантажник",
         "шукаю", "шукаємо", "робочого", "робітник",
-        "робітники", "день", "дні", "людей"
+        "робітники", "день", "дні", "оголошенні",
+        "перевірка", "автоматичного", "розпізнавання",
+        "звертайте", "уваги", "не"
     }
 
     candidates = []
@@ -2085,6 +2089,9 @@ async def find_location_in_announcement(text):
             "house": house
         })
 
+    # Загальний формат слова
+    word = r"[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
+
     # Варіанти написання вулиць
     street_prefix = (
         r"(?:вул(?:иця)?\.?|ул(?:ица)?\.?|"
@@ -2096,8 +2103,7 @@ async def find_location_in_announcement(text):
     # 1. Вулиця з номером будинку
     address_pattern = re.compile(
         street_prefix
-        + r"\s+([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
-        + r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,4}?)"
+        + r"\s+(" + word + r"(?:\s+" + word + r"){0,3}?)"
         + r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
         + r"(?:/\d{1,4})?(?:-\w+)?)"
         + r"(?![\d./])",
@@ -2111,34 +2117,48 @@ async def find_location_in_announcement(text):
             match.group(2)
         )
 
-    # 2. Вулиця без номера будинку
+    # 2. Назва вулиці з номером без слова "вулиця"
+    bare_address_pattern = re.compile(
+        r"\b(" + word + r")\s+"
+        r"(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
+        r"(?:/\d{1,4})?)"
+        r"(?![\d./])",
+        re.IGNORECASE
+    )
+
+    for match in bare_address_pattern.finditer(clean_text):
+        add_candidate(
+            "address",
+            match.group(1),
+            match.group(2)
+        )
+
+    # 3. Вулиця без номера будинку
     street_pattern = re.compile(
         street_prefix
-        + r"\s+([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
-        + r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,3})",
+        + r"\s+(" + word + r"(?:\s+" + word + r"){0,2})",
         re.IGNORECASE
     )
 
     for match in street_pattern.finditer(clean_text):
         add_candidate("street", match.group(1))
 
-    # 3. Станції метро
+    # 4. Метро — зберігаємо тільки назву станції
     metro_pattern = re.compile(
         r"(?:метро|станція\s+метро|станції\s+метро|"
         r"ст\.?\s*м\.?)\s+"
-        r"([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
-        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,2})",
+        r"(" + word + r"(?:\s+" + word + r"){0,1})",
         re.IGNORECASE
     )
 
     for match in metro_pattern.finditer(clean_text):
         add_candidate("metro", match.group(1))
 
-    # 4. Торгові центри та інші орієнтири
+    # 5. Торгові центри та інші орієнтири
     landmark_pattern = re.compile(
         r"\b(ТРЦ|ТЦ|БЦ)\s+"
         r"([А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+"
-        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+){0,3})",
+        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+){0,2})",
         re.IGNORECASE
     )
 
@@ -2148,23 +2168,21 @@ async def find_location_in_announcement(text):
             match.group(1) + " " + match.group(2)
         )
 
-    # 5. Райони та населені пункти після прийменників
+    # 6. Райони та населені пункти після прийменників
     locality_pattern = re.compile(
         r"(?:у|в|на|біля|поблизу|до)\s+"
-        r"([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
-        r"(?:\s+[А-ЯІЇЄҐа-яіїєґ'’\-]+){0,2})"
+        r"(" + word + r"(?:\s+" + word + r"){0,1})",
+        re.IGNORECASE
     )
 
     for match in locality_pattern.finditer(clean_text):
         add_candidate("locality", match.group(1))
 
-    # 6. Назви на кшталт "Академ городок"
-    # Використовуємо лише якщо попередні способи
-    # не знайшли жодного місця.
+    # 7. Назви місць без додаткових слів
     if not candidates:
         generic_pattern = re.compile(
             r"\b([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
-            r"(?:\s+[А-ЯІЇЄҐа-яіїєґ'’\-]+){0,2})\b"
+            r"(?:\s+[А-ЯІЇЄҐа-яіїєґ'’\-]+){0,1})\b"
         )
 
         for match in generic_pattern.finditer(clean_text):
@@ -2285,8 +2303,7 @@ async def find_location_in_announcement(text):
                         item.get("county", "")
                     ]))
 
-                    # Для адреси з номером перевіряємо
-                    # і назву вулиці, і номер будинку
+                    # Для адреси з номером будинку
                     if kind == "address":
                         if result_house != wanted_house:
                             continue
