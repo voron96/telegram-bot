@@ -2212,14 +2212,14 @@ async def find_location_in_announcement(text):
         candidates
     )
 
-    # Не дозволяємо переходити до випадкових слів
+        # Не дозволяємо переходити до випадкових слів
     candidates = candidates[:1]
 
     try:
         timeout = aiohttp.ClientTimeout(total=12)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            
+
             for candidate in candidates:
                 kind = candidate["kind"]
                 place = candidate["place"]
@@ -2240,8 +2240,14 @@ async def find_location_in_announcement(text):
                 else:
                     query = f"{place}, Київська область, Україна"
 
-                params = dict(params_base)
-                params["text"] = query
+                params = {
+                    "format": "json",
+                    "limit": 5,
+                    "filter": "countrycode:ua",
+                    "bias": "proximity:30.5234,50.4501",
+                    "apiKey": api_key,
+                    "text": query
+                }
 
                 print("AUTO LOCATION SEARCH:", query)
 
@@ -2295,7 +2301,6 @@ async def find_location_in_announcement(text):
                         item.get("city", ""),
                         item.get("county", "")
                     ]))
-
                     # Адреса: якщо точного будинку немає,
                     # дозволяємо найближчий знайдений будинок
                     # на цій самій вулиці.
