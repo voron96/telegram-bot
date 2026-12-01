@@ -2212,7 +2212,7 @@ async def find_location_in_announcement(text):
         candidates
     )
 
-        # Не дозволяємо переходити до випадкових слів
+            # Не дозволяємо переходити до випадкових слів
     candidates = candidates[:1]
 
     try:
@@ -2301,9 +2301,8 @@ async def find_location_in_announcement(text):
                         item.get("city", ""),
                         item.get("county", "")
                     ]))
-                    # Адреса: якщо точного будинку немає,
-                    # дозволяємо найближчий знайдений будинок
-                    # на цій самій вулиці.
+
+                    # Адреса
                     if kind == "address":
                         if not result_street:
                             continue
@@ -2315,13 +2314,9 @@ async def find_location_in_announcement(text):
                             continue
 
                         if result_house != wanted_house:
-                            print(
-                                "AUTO LOCATION: точного номера немає, "
-                                "використовуємо знайдений будинок:",
-                                result_house
-                            )
+                            continue
 
-                    # Вулиця без номера
+                    # Вулиця
                     elif kind == "street":
                         if not result_street:
                             continue
@@ -2329,10 +2324,10 @@ async def find_location_in_announcement(text):
                         if wanted_place not in result_street:
                             continue
 
-                    
-                    # СТАНЦІЯ МЕТРО — тільки точний збіг назви та типу об'єкта
+                    # Станція метро
                     elif kind == "metro":
-                        result_name_normalized = normalize(item.get("name", ""))
+                        result_name = normalize(item.get("name", ""))
+                        result_formatted = normalize(item.get("formatted", ""))
 
                         categories = item.get("categories") or []
                         if isinstance(categories, str):
@@ -2341,16 +2336,17 @@ async def find_location_in_announcement(text):
                         datasource = item.get("datasource") or {}
                         raw_data = datasource.get("raw") or {}
 
-                        object_type = normalize(" ".join([
-                            str(category) for category in categories
-                        ] + [
-                            str(item.get("result_type", "")),
-                            str(item.get("category", "")),
-                            str(raw_data.get("railway", "")),
-                            str(raw_data.get("station", "")),
-                            str(raw_data.get("public_transport", "")),
-                            str(raw_data.get("subway", ""))
-                        ]))
+                        object_type = normalize(" ".join(
+                            [str(value) for value in categories] +
+                            [
+                                str(item.get("result_type", "")),
+                                str(item.get("category", "")),
+                                str(raw_data.get("railway", "")),
+                                str(raw_data.get("station", "")),
+                                str(raw_data.get("public_transport", "")),
+                                str(raw_data.get("subway", ""))
+                            ]
+                        ))
 
                         is_station = any(
                             word in object_type
@@ -2362,18 +2358,32 @@ async def find_location_in_announcement(text):
                             )
                         )
 
-                        if result_name_normalized != wanted_place:
+                        name_matches = (
+                            result_name == wanted_place
+                            or result_formatted.startswith(
+                                "станція метро " + wanted_place
+                            )
+                            or result_formatted.startswith(
+                                "станция метро " + wanted_place
+                            )
+                        )
+
+                        if not name_matches or not is_station:
                             continue
 
-                        if not is_station:
+                        # Перевіряємо, що об'єкт саме в Києві
+                        city_text = normalize(" ".join([
+                            str(item.get("city", "")),
+                            str(item.get("city_district", "")),
+                            str(item.get("county", "")),
+                            str(item.get("state", "")),
+                            str(item.get("formatted", ""))
+                        ]))
+
+                        if "київ" not in city_text and "kyiv" not in city_text:
                             continue
 
-                        result_city = normalize(item.get("city", ""))
-
-                        if "київ" not in result_city and "kyiv" not in result_city:
-                            continue
-
-                    # ТРЦ, райони та інші назви місць
+                    # Інші місця
                     else:
                         words = [
                             word for word in wanted_place.split()
