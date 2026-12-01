@@ -1358,7 +1358,30 @@ async function searchAddress() {
   // 8. ВИЗНАЧЕННЯ ТИПУ ОБ'ЄКТА
   // --------------------------------------------------
 
-function isMetro(item) {
+  // Отримуємо назву знайденого місця.
+  function getPlaceName(item) {
+    return (
+      item.name ||
+      item.street ||
+      item.label ||
+      ''
+    );
+  }
+
+  // Об'єднуємо типи об'єкта з усіх трьох джерел.
+  function getItemType(item) {
+    return [
+      item.resultType,
+      item.objectClass,
+      item.addressType
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+  }
+
+  function isMetro(item) {
+
   const type = getItemType(item);
   const label = normalize(item.label);
   const name = normalize(item.name);
