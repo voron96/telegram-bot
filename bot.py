@@ -1504,6 +1504,12 @@ async def geocode_address(request):
                     content_type=None
                 )
 
+                print("GEOAPIFY QUERY:", query)
+                print(
+                    "GEOAPIFY RESULTS:",
+                    len(data.get("results", []))
+                )
+
         results = []
 
         for item in data.get("results", []):
