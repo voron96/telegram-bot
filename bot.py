@@ -2199,7 +2199,7 @@ async def find_location_in_announcement(text):
     for match in locality_pattern.finditer(clean_text):
         add_candidate("locality", match.group(1))
 
-    # 7. Назви місць без додаткових слів
+        # 7. Назви місць без додаткових слів
     if not candidates:
         generic_pattern = re.compile(
             r"\b([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
@@ -2219,50 +2219,56 @@ async def find_location_in_announcement(text):
 
     timeout = aiohttp.ClientTimeout(total=25)
 
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
 
-        # Пошук через Geoapify на нашому сервері
-        async def geo_search(search_text):
-            async with session.get(
-                search_url,
-                params={
-                    "text": search_text + ", Київ, Україна"
-                }
-            ) as response:
+            # Пошук через Geoapify на нашому сервері
+            async def geo_search(search_text):
+                async with session.get(
+                    search_url,
+                    params={
+                        "text": search_text + ", Київ, Україна"
+                    }
+                ) as response:
 
-                if response.status != 200:
-                    raise Exception(
-                        f"Geoapify помилка: {response.status}"
-                    )
+                    if response.status != 200:
+                        raise Exception(
+                            f"Geoapify помилка: {response.status}"
+                        )
 
-                data = await response.json(content_type=None)
+                    data = await response.json(content_type=None)
 
-            results = []
+                results = []
 
-            for item in data.get("results", []):
-                try:
-                    lat = float(item["lat"])
-                    lon = float(item["lon"])
+                for item in data.get("results", []):
+                    try:
+                        lat = float(item["lat"])
+                        lon = float(item["lon"])
 
-                    if not inside_region(lat, lon):
+                        if not inside_region(lat, lon):
+                            continue
+
+                        results.append({
+                            "lat": lat,
+                            "lon": lon,
+                            "label": item.get("formatted") or search_text,
+                            "street": item.get("street") or "",
+                            "housenumber": str(
+                                item.get("housenumber") or ""
+                            ).lower(),
+                            "resultType": item.get("result_type") or "",
+                            "buildingConfidence": float(
+                                (item.get("rank") or {}).get(
+                                    "confidence_building_level"
+                                ) or 0
+                            )
+                        })
+
+                    except (KeyError, TypeError, ValueError):
                         continue
 
-                    results.append({
-                        "lat": lat,
-                        "lon": lon,
-                        "label": item.get("formatted") or search_text,
-                        "street": item.get("street") or "",
-                        "housenumber": str(
-                            item.get("housenumber") or ""
-                        ).lower(),
-                        "resultType": item.get("result_type") or "",
-                        "buildingConfidence": float(
-                            (item.get("rank") or {}).get(
-                                "confidence_building_level"
-                            ) or 0
-                        )
-                    })
-
+                return results
+                
                 except (KeyError, TypeError, ValueError):
                     continue
 
