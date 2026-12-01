@@ -864,8 +864,6 @@ homeButton.addEventListener('click', function() {
   );
 });
 
-
-
 // ==================================================
 // 9. УНІВЕРСАЛЬНИЙ ПОШУК МІСЦЬ
 // МЕТРО, МІСТА, СЕЛА, ВУЛИЦІ, БУДИНКИ,
@@ -892,39 +890,68 @@ async function searchAddress() {
   // 1. НОРМАЛІЗАЦІЯ ТЕКСТУ
   // --------------------------------------------------
 
+  
   function normalize(value) {
     return String(value || '')
       .toLocaleLowerCase('uk-UA')
       .replace(/ё/g, 'е')
-      .replace(/[’'`]/g, '')
-      .replace(/[.,;:()[\]"]/g, ' ')
+      .replace(/[’'`ʼ]/g, '')
+      .replace(/[‐‑‒–—-]/g, ' ')
+      .replace(/[.,;:()[\]"!?/\\]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  // Прибираємо службові слова на початку запиту.
+  // Очищуємо запит від зайвих слів,
+  // але не видаляємо звичайні номери будинків.
 
   function cleanQuery(value) {
-    return String(value || '')
-      .trim()
-      .replace(
-        /^(станція метро|станция метро|метро)\s*/i,
-        ''
-      )
-      .replace(
-        /^(місто|м\.|село|селище|смт)\s*/i,
-        ''
-      )
-      .replace(
-        /^(трц|тц|торговий центр|торговельний центр|торговый центр|торговый комплекс|shopping mall)\s+/i,
-        ''
-      )
-      .replace(
-        /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i,
-        ''
-      )
-      .replace(/\s+/g, ' ')
-      .trim();
+    let cleaned = String(value || '').trim();
+
+    // Прибираємо кількість працівників у кінці:
+    // "2 чол.", "3 чоловіки", "5 людей".
+    cleaned = cleaned.replace(
+      /\s+\d+\s*(?:чол(?:овік(?:ів|а)?)?|чоловіки|люд(?:ина|ини|ей)?|працівник(?:и|ів)?|робітник(?:и|ів)?|д(?:івчина|івчини|івчат)?|чел(?:овек|овека|овеков)?)\.?\/?$/i,
+      ''
+    );
+
+    // Прибираємо зайві слова на початку.
+    cleaned = cleaned.replace(
+      /^(?:(?:потрібно|потрібні|шукаємо|шукаю|знайти|робота|вакансія|на|біля|поблизу|коло|поряд з)\s+)+/i,
+      ''
+    );
+
+    // Розпізнаємо поширені помилки в назві Охматдиту.
+    cleaned = cleaned.replace(
+      /\b(?:охадит|охмадит|охматдитт)\b/gi,
+      'Охматдит'
+    );
+
+    // Прибираємо службові слова перед назвою метро.
+    cleaned = cleaned.replace(
+      /^(станція метро|станция метро|метро)\s*/i,
+      ''
+    );
+
+    // Прибираємо позначення населеного пункту.
+    cleaned = cleaned.replace(
+      /^(місто|м\.|село|селище|смт)\s*/i,
+      ''
+    );
+
+    // Прибираємо позначення торгових центрів.
+    cleaned = cleaned.replace(
+      /^(трц|тц|торговий центр|торговельний центр|торговый центр|торговый комплекс|shopping mall)\s+/i,
+      ''
+    );
+
+    // Прибираємо скорочення типів вулиць.
+    cleaned = cleaned.replace(
+      /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|пр\.?|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i,
+      ''
+    );
+
+    return cleaned.replace(/\s+/g, ' ').trim();
   }
 
   // Визначаємо тип запиту.
@@ -953,7 +980,7 @@ async function searchAddress() {
     ? houseMatch[1].toLowerCase()
     : '';
 
-  const placeName = requestedHouse
+  let placeName = requestedHouse
     ? query.slice(0, houseMatch.index).trim()
     : query;
 
@@ -1827,6 +1854,7 @@ function findNearbyHouse(results, houseNumber) {
       // Метро шукаємо першим, якщо введено його назву
       // або користувач явно вказав слово "метро".
 
+    
       const metroNames = [
         'Академмістечко',
         'Житомирська',
@@ -1886,9 +1914,98 @@ function findNearbyHouse(results, houseNumber) {
         'Героїв Дніпра'
       ];
 
-      const knownMetro = metroNames.some(function(name) {
-        return normalize(name) === normalize(placeName);
-      });
+      // Типові помилки та відмінювання назв станцій.
+      const metroAliases = {
+        'лукяновку': 'Лук’янівська',
+        'лукянівку': 'Лук’янівська',
+        'лукьяновку': 'Лук’янівська',
+        'лукяновка': 'Лук’янівська',
+        'лукьяновка': 'Лук’янівська',
+        'лукянівка': 'Лук’янівська',
+
+        'бориспільськку': 'Бориспільська',
+        'бориспільську': 'Бориспільська',
+        'бориспольскую': 'Бориспільська',
+
+        'лісову': 'Лісова',
+        'лісовой': 'Лісова',
+
+        'позняках': 'Позняки',
+        'позняків': 'Позняки',
+
+        'осокорках': 'Осокорки',
+        'осокорків': 'Осокорки'
+      };
+
+      // Відстань між словами за кількістю помилок.
+      function spellingDistance(a, b) {
+        const matrix = [];
+
+        for (let i = 0; i <= a.length; i++) {
+          matrix[i] = [i];
+        }
+
+        for (let j = 0; j <= b.length; j++) {
+          matrix[0][j] = j;
+        }
+
+        for (let i = 1; i <= a.length; i++) {
+          for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+
+            matrix[i][j] = Math.min(
+              matrix[i - 1][j] + 1,
+              matrix[i][j - 1] + 1,
+              matrix[i - 1][j - 1] + cost
+            );
+          }
+        }
+
+        return matrix[a.length][b.length];
+      }
+
+      // Визначаємо правильну назву станції.
+      function resolveMetroName(value) {
+        const wanted = normalize(value);
+
+        if (metroAliases[wanted]) {
+          return metroAliases[wanted];
+        }
+
+        // Спочатку перевіряємо точний збіг.
+        const exact = metroNames.find(function(name) {
+          return normalize(name) === wanted;
+        });
+
+        if (exact) {
+          return exact;
+        }
+
+        // Дозволяємо одну помилку в короткій назві.
+        const closeMatches = metroNames.filter(function(name) {
+          const candidate = normalize(name);
+
+          return (
+            candidate.length >= 5 &&
+            Math.abs(candidate.length - wanted.length) <= 1 &&
+            spellingDistance(candidate, wanted) <= 1
+          );
+        });
+
+        // Якщо знайдено лише один варіант — використовуємо його.
+        // Якщо варіантів декілька — нічого не вгадуємо.
+        return closeMatches.length === 1
+          ? closeMatches[0]
+          : null;
+      }
+
+      const correctedMetroName = resolveMetroName(placeName);
+
+      if (correctedMetroName) {
+        placeName = correctedMetroName;
+      }
+
+      const knownMetro = Boolean(correctedMetroName);
 
       if (!explicitCity && !explicitStreet && (explicitMetro || knownMetro)) {
         setStatus('🚇 Шукаємо станцію метро...');
