@@ -2022,12 +2022,6 @@ async def find_location_in_announcement(text):
     clean_text = clean_text.replace("’", "'").replace("`", "'")
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
-    api_key = os.getenv("GEOAPIFY_API_KEY")
-
-    if not api_key:
-        print("❌ GEOAPIFY_API_KEY не знайдено")
-        return None
-
     def normalize(value):
         value = str(value or "").lower()
         value = value.replace("'", "").replace("’", "")
@@ -2193,255 +2187,148 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: у тексті не знайдено місце")
         return None
 
-    # Якщо розпізнано метро — шукаємо тільки цю станцію
-    metro_candidates = [
-        candidate
-        for candidate in candidates
-        if candidate["kind"] == "metro"
-    ]
-
-    if metro_candidates:
-        candidates = metro_candidates[:1]
-        print(
-            "AUTO LOCATION: шукаємо тільки станцію метро:",
-            candidates
-        )
-
-    print(
-        "AUTO LOCATION CANDIDATES:",
-        candidates
-    )
-
-            # Не дозволяємо переходити до випадкових слів
-    candidates = candidates[:1]
-
-    try:
-        timeout = aiohttp.ClientTimeout(total=12)
-
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-
-            for candidate in candidates:
-                kind = candidate["kind"]
-                place = candidate["place"]
-                house = candidate["house"]
-
-                if kind == "address":
-                    query = f"{place} {house}, Київ, Україна"
-
-                elif kind == "street":
-                    query = f"{place}, Київ, Україна"
-
-                elif kind == "metro":
-                    query = f"станція метро {place}, Київ, Україна"
-
-                elif kind == "landmark":
-                    query = f"{place}, Київ, Україна"
-
-                else:
-                    query = f"{place}, Київська область, Україна"
-
-                params = {
-                    "format": "json",
-                    "limit": 5,
-                    "filter": "countrycode:ua",
-                    "bias": "proximity:30.5234,50.4501",
-                    "apiKey": api_key,
-                    "text": query
-                }
-
-                print("AUTO LOCATION SEARCH:", query)
-
-                try:
-                    async with session.get(
-                        "https://api.geoapify.com/v1/geocode/search",
-                        params=params
-                    ) as response:
-
-                        if response.status != 200:
-                            print("GEOAPIFY ERROR:", response.status)
-                            continue
-
-                        data = await response.json(content_type=None)
-                        
-                        print("========== GEOAPIFY ВІДПОВІДЬ ==========")
-
-                        for result in data.get("results", [])[:5]:
-                            print(
-                                "НАЗВА:", result.get("name"),
-                                "| ПОВНА АДРЕСА:", result.get("formatted"),
-                                "| ТИП:", result.get("result_type"),
-                                "| КАТЕГОРІЇ:", result.get("categories"),
-                                "| МІСТО:", result.get("city"),
-                                "| КРАЇНА:", result.get("country"),
-                                "| КООРДИНАТИ:",
-                                result.get("lat"),
-                                result.get("lon")
-                            )
-
-                        print("========================================")
-
-                except Exception as error:
-                    print("GEOAPIFY REQUEST ERROR:", repr(error))
-                    continue
-
-                wanted_place = normalize(place)
-                wanted_house = normalize(house or "")
-
-                for item in data.get("results", []):
-                    if item.get("country_code") != "ua":
-                        continue
-
-                    lat = item.get("lat")
-                    lon = item.get("lon")
-
-                    if lat is None or lon is None:
-                        continue
-
-                    lat = float(lat)
-                    lon = float(lon)
-
-                    if not (49.15 <= lat <= 51.85):
-                        continue
-
-                    if not (29.15 <= lon <= 32.25):
-                        continue
-
-                    result_street = normalize(item.get("street", ""))
-                    result_house = normalize(item.get("housenumber", ""))
-
-                    result_text = normalize(" ".join([
-                        item.get("name", ""),
-                        item.get("formatted", ""),
-                        item.get("street", ""),
-                        item.get("suburb", ""),
-                        item.get("district", ""),
-                        item.get("city", ""),
-                        item.get("county", "")
-                    ]))
-
-                    # Адреса
-                    if kind == "address":
-                        if not result_street:
-                            continue
-
-                        if wanted_place not in result_street:
-                            continue
-
-                        if not result_house:
-                            continue
-
-                        if result_house != wanted_house:
-                            continue
-
-                    # Вулиця
-                    elif kind == "street":
-                        if not result_street:
-                            continue
-
-                        if wanted_place not in result_street:
-                            continue
-
-                    # Станція метро
-                    elif kind == "metro":
-                        result_name = normalize(item.get("name", ""))
-                        result_formatted = normalize(item.get("formatted", ""))
-
-                        categories = item.get("categories") or []
-                        if isinstance(categories, str):
-                            categories = [categories]
-
-                        datasource = item.get("datasource") or {}
-                        raw_data = datasource.get("raw") or {}
-
-                        object_type = normalize(" ".join(
-                            [str(value) for value in categories] +
-                            [
-                                str(item.get("result_type", "")),
-                                str(item.get("category", "")),
-                                str(raw_data.get("railway", "")),
-                                str(raw_data.get("station", "")),
-                                str(raw_data.get("public_transport", "")),
-                                str(raw_data.get("subway", ""))
-                            ]
-                        ))
-
-                        is_station = any(
-                            word in object_type
-                            for word in (
-                                "station",
-                                "subway",
-                                "metro",
-                                "railway"
-                            )
-                        )
-
-                        name_matches = (
-                            result_name == wanted_place
-                            or result_formatted.startswith(
-                                "станція метро " + wanted_place
-                            )
-                            or result_formatted.startswith(
-                                "станция метро " + wanted_place
-                            )
-                        )
-
-                        if not name_matches or not is_station:
-                            continue
-
-                        # Перевіряємо, що об'єкт саме в Києві
-                        city_text = normalize(" ".join([
-                            str(item.get("city", "")),
-                            str(item.get("city_district", "")),
-                            str(item.get("county", "")),
-                            str(item.get("state", "")),
-                            str(item.get("formatted", ""))
-                        ]))
-
-                        if "київ" not in city_text and "kyiv" not in city_text:
-                            continue
-
-                    # Інші місця
-                    else:
-                        words = [
-                            word for word in wanted_place.split()
-                            if len(word) > 2
-                            and word not in {
-                                "трц", "тц", "бц",
-                                "метро", "станція",
-                                "біля", "район"
-                            }
-                        ]
-
-                        if not words:
-                            continue
-
-                        if not all(word in result_text for word in words):
-                            continue
-
-                    result_name = (
-                        item.get("formatted")
-                        or f"{place} {house or ''}".strip()
-                    )
-
-                    print(
-                        "✅ AUTO LOCATION FOUND:",
-                        result_name,
-                        lat,
-                        lon
-                    )
-
-                    return {
-                        "name": result_name,
-                        "latitude": lat,
-                        "longitude": lon
-                    }
-
-            print("⚠️ AUTO LOCATION: жодне місце не підтверджено")
-            return None
-
-    except Exception as error:
-        print("❌ AUTO LOCATION ERROR:", repr(error))
+        if not candidates:
+        print("AUTO LOCATION: у тексті не знайдено місце")
         return None
+
+    # Беремо перше розпізнане місце з оголошення
+    candidate = candidates[0]
+
+    kind = candidate["kind"]
+    place = candidate["place"]
+    house = candidate["house"]
+
+    if kind == "address":
+        query = f"{place} {house}, Київ, Україна"
+    elif kind == "street":
+        query = f"{place}, Київ, Україна"
+    elif kind == "metro":
+        query = f"станція метро {place}, Київ, Україна"
+    elif kind == "landmark":
+        query = f"{place}, Київ, Україна"
+    else:
+        query = f"{place}, Київська область, Україна"
+
+    print("AUTO LOCATION SEARCH:", query)
+
+    timeout = aiohttp.ClientTimeout(total=20)
+
+    headers = {
+        "User-Agent": "PartTimeJobHubBot/1.0"
+    }
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers=headers
+    ) as session:
+
+        # 1. Пошук через Nominatim
+        try:
+            params = {
+                "q": query,
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "namedetails": 1,
+                "extratags": 1,
+                "limit": 20,
+                "countrycodes": "ua",
+                "bounded": 1,
+                "viewbox": "29.15,51.85,32.25,49.15",
+                "accept-language": "uk"
+            }
+
+            async with session.get(
+                "https://nominatim.openstreetmap.org/search",
+                params=params
+            ) as response:
+
+                if response.status == 200:
+                    results = await response.json()
+
+                    if results:
+                        item = results[0]
+
+                        lat = float(item["lat"])
+                        lon = float(item["lon"])
+
+                        name = (
+                            item.get("name")
+                            or item.get("display_name")
+                            or place
+                        )
+
+                        print(
+                            "✅ NOMINATIM FOUND:",
+                            name,
+                            lat,
+                            lon
+                        )
+
+                        return {
+                            "name": name,
+                            "latitude": lat,
+                            "longitude": lon
+                        }
+
+                print("NOMINATIM: результатів немає")
+
+        except Exception as error:
+            print("NOMINATIM ERROR:", repr(error))
+
+        # 2. Якщо Nominatim не повернув результат — Photon
+        try:
+            params = {
+                "q": query,
+                "lat": 50.4501,
+                "lon": 30.5234,
+                "limit": 20,
+                "lang": "uk",
+                "bbox": "29.15,49.15,32.25,51.85"
+            }
+
+            async with session.get(
+                "https://photon.komoot.io/api/",
+                params=params
+            ) as response:
+
+                if response.status == 200:
+                    data = await response.json()
+                    features = data.get("features", [])
+
+                    if features:
+                        item = features[0]
+                        coordinates = item["geometry"]["coordinates"]
+                        properties = item.get("properties", {})
+
+                        lon = float(coordinates[0])
+                        lat = float(coordinates[1])
+
+                        name = (
+                            properties.get("name")
+                            or properties.get("street")
+                            or place
+                        )
+
+                        print(
+                            "✅ PHOTON FOUND:",
+                            name,
+                            lat,
+                            lon
+                        )
+
+                        return {
+                            "name": name,
+                            "latitude": lat,
+                            "longitude": lon
+                        }
+
+                print("PHOTON: результатів немає")
+
+        except Exception as error:
+            print("PHOTON ERROR:", repr(error))
+
+    print("AUTO LOCATION: пошук не повернув результат")
+    return None
     
 # ================= ЗМІННІ КАРТИ =================
 
