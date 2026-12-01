@@ -2005,6 +2005,7 @@ async def daily_scheduler(app):
 
 # ================= ПОШУК МІСЦЯ В ОГОЛОШЕННІ =================
 
+
 async def find_location_in_announcement(text):
     import re
     import os
@@ -2021,18 +2022,70 @@ async def find_location_in_announcement(text):
     clean_text = clean_text.replace("’", "'").replace("`", "'")
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
-    # Слова, які не можуть бути початком назви вулиці
+    api_key = os.getenv("GEOAPIFY_API_KEY")
+
+    if not api_key:
+        print("❌ GEOAPIFY_API_KEY не знайдено")
+        return None
+
+    def normalize(value):
+        value = str(value or "").lower()
+        value = value.replace("'", "").replace("’", "")
+        value = re.sub(r"[^\w\s]", " ", value)
+        return re.sub(r"\s+", " ", value).strip()
+
     stop_words = {
         "з", "до", "на", "о", "об", "від", "за", "біля",
         "район", "районі", "метро", "станція", "станції",
         "робота", "роботи", "потрібні", "потрібен",
-        "потрібна", "працівники", "працівник",
+        "потрібна", "потрібно", "працівники", "працівник",
         "людина", "людей", "год", "годин", "зміна",
         "ставка", "оплата", "зарплата", "грн",
-        "адреса", "адресою"
+        "адреса", "адресою", "завтра", "сьогодні",
+        "робочі", "різноробочі", "вантажник",
+        "шукаю", "шукаємо", "робочого", "робітник",
+        "робітники", "день", "дні", "людей"
     }
 
-    # Варіанти написання назв вулиць
+    candidates = []
+
+    def add_candidate(kind, place, house=None):
+        place = str(place or "").strip(" ,.-")
+
+        if not place:
+            return
+
+        words = place.split()
+
+        if not words or len(words) > 5:
+            return
+
+        if any(word.lower() in stop_words for word in words):
+            return
+
+        key = (
+            kind,
+            normalize(place),
+            normalize(house or "")
+        )
+
+        for old in candidates:
+            old_key = (
+                old["kind"],
+                normalize(old["place"]),
+                normalize(old["house"] or "")
+            )
+
+            if old_key == key:
+                return
+
+        candidates.append({
+            "kind": kind,
+            "place": place,
+            "house": house
+        })
+
+    # Варіанти написання вулиць
     street_prefix = (
         r"(?:вул(?:иця)?\.?|ул(?:ица)?\.?|"
         r"просп(?:ект)?\.?|бульвар|бул\.?|"
@@ -2040,161 +2093,267 @@ async def find_location_in_announcement(text):
         r"набережна|шосе)"
     )
 
-    # Спочатку шукаємо адресу з явним позначенням вулиці
-    explicit_pattern = re.compile(
+    # 1. Вулиця з номером будинку
+    address_pattern = re.compile(
         street_prefix
-        + r"\s+([А-ЯІЇЄҐа-яіїєґA-Za-z' -]{2,60}?)"
+        + r"\s+([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
+        + r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,4}?)"
         + r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
         + r"(?:/\d{1,4})?(?:-\w+)?)"
         + r"(?![\d./])",
         re.IGNORECASE
     )
 
-    candidates = []
+    for match in address_pattern.finditer(clean_text):
+        add_candidate(
+            "address",
+            match.group(1),
+            match.group(2)
+        )
 
-    for match in explicit_pattern.finditer(clean_text):
-        street = match.group(1).strip(" ,.-")
-        house = match.group(2).strip()
+    # 2. Вулиця без номера будинку
+    street_pattern = re.compile(
+        street_prefix
+        + r"\s+([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
+        + r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,3})",
+        re.IGNORECASE
+    )
 
-        street_words = street.split()
+    for match in street_pattern.finditer(clean_text):
+        add_candidate("street", match.group(1))
 
-        # Відкидаємо надто довгі або підозрілі назви
-        if not street_words or len(street_words) > 5:
-            continue
+    # 3. Станції метро
+    metro_pattern = re.compile(
+        r"(?:метро|станція\s+метро|станції\s+метро|"
+        r"ст\.?\s*м\.?)\s+"
+        r"([А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+"
+        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z'’\-]+){0,2})",
+        re.IGNORECASE
+    )
 
-        if any(word.lower() in stop_words for word in street_words):
-            continue
+    for match in metro_pattern.finditer(clean_text):
+        add_candidate("metro", match.group(1))
 
-        candidates.append((street, house))
+    # 4. Торгові центри та інші орієнтири
+    landmark_pattern = re.compile(
+        r"\b(ТРЦ|ТЦ|БЦ)\s+"
+        r"([А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+"
+        r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+){0,3})",
+        re.IGNORECASE
+    )
 
-    # Якщо явної адреси немає — шукаємо назву вулиці з номером
+    for match in landmark_pattern.finditer(clean_text):
+        add_candidate(
+            "landmark",
+            match.group(1) + " " + match.group(2)
+        )
+
+    # 5. Райони та населені пункти після прийменників
+    locality_pattern = re.compile(
+        r"(?:у|в|на|біля|поблизу|до)\s+"
+        r"([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
+        r"(?:\s+[А-ЯІЇЄҐа-яіїєґ'’\-]+){0,2})"
+    )
+
+    for match in locality_pattern.finditer(clean_text):
+        add_candidate("locality", match.group(1))
+
+    # 6. Назви на кшталт "Академ городок"
+    # Використовуємо лише якщо попередні способи
+    # не знайшли жодного місця.
     if not candidates:
         generic_pattern = re.compile(
-            r"\b([А-ЯІЇЄҐ][а-яіїєґ'’\-]+"
-            r"(?:\s+[А-ЯІЇЄҐ][а-яіїєґ'’\-]+){0,2})"
-            r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-            r"(?:/\d{1,4})?)"
-            r"(?![\d./])"
+            r"\b([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
+            r"(?:\s+[А-ЯІЇЄҐа-яіїєґ'’\-]+){0,2})\b"
         )
 
         for match in generic_pattern.finditer(clean_text):
-            street = match.group(1).strip()
-            house = match.group(2).strip()
+            add_candidate("locality", match.group(1))
 
-            words = street.split()
-
-            if not words or len(words) > 3:
-                continue
-
-            if any(word.lower() in stop_words for word in words):
-                continue
-
-            # Не приймаємо фрагменти на кшталт "з 8", "на 9"
-            if words[0].lower() in stop_words:
-                continue
-
-            candidates.append((street, house))
-
-    # Якщо точну адресу не знайдено — не ставимо випадкову мітку
     if not candidates:
+        print("AUTO LOCATION: у тексті не знайдено місце")
         return None
 
-    # Беремо першу знайдену адресу
-    street, house = candidates[0]
+    print(
+        "AUTO LOCATION CANDIDATES:",
+        candidates
+    )
 
-    # Підготовка запиту до Geoapify
-    query = f"{street} {house}, Київ, Україна"
+    # Обмежуємо кількість запитів до геокодера
+    candidates = candidates[:6]
 
-    api_key = os.getenv("GEOAPIFY_API_KEY")
-
-    if not api_key:
-        print("❌ GEOAPIFY_API_KEY не знайдено")
-        return None
-
-    params = {
-        "text": query,
+    params_base = {
         "format": "json",
-        "limit": 10,
+        "limit": 5,
         "filter": "countrycode:ua",
+        "bias": "proximity:30.5234,50.4501",
         "apiKey": api_key
     }
 
     try:
-        timeout = aiohttp.ClientTimeout(total=15)
+        timeout = aiohttp.ClientTimeout(total=12)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(
-                "https://api.geoapify.com/v1/geocode/search",
-                params=params
-            ) as response:
 
-                if response.status != 200:
+            for candidate in candidates:
+                kind = candidate["kind"]
+                place = candidate["place"]
+                house = candidate["house"]
+
+                if kind == "address":
+                    query = f"{place} {house}, Київ, Україна"
+
+                elif kind == "street":
+                    query = f"{place}, Київ, Україна"
+
+                elif kind == "metro":
+                    query = f"станція метро {place}, Київ, Україна"
+
+                elif kind == "landmark":
+                    query = f"{place}, Київ, Україна"
+
+                else:
+                    query = f"{place}, Київська область, Україна"
+
+                params = dict(params_base)
+                params["text"] = query
+
+                print("AUTO LOCATION SEARCH:", query)
+
+                try:
+                    async with session.get(
+                        "https://api.geoapify.com/v1/geocode/search",
+                        params=params
+                    ) as response:
+
+                        if response.status != 200:
+                            print(
+                                "GEOAPIFY ERROR:",
+                                response.status
+                            )
+                            continue
+
+                        data = await response.json(
+                            content_type=None
+                        )
+
+                except Exception as error:
                     print(
-                        f"❌ Geoapify помилка: {response.status}"
+                        "GEOAPIFY REQUEST ERROR:",
+                        repr(error)
                     )
-                    return None
+                    continue
 
-                data = await response.json(content_type=None)
+                wanted_place = normalize(place)
+                wanted_house = normalize(house or "")
 
-        # Нормалізація для порівняння адрес
-        def normalize(value):
-            value = str(value or "").lower()
-            value = value.replace("'", "").replace("’", "")
-            value = re.sub(r"[^\w\s]", " ", value)
-            return re.sub(r"\s+", " ", value).strip()
+                for item in data.get("results", []):
+                    if item.get("country_code") != "ua":
+                        continue
 
-        wanted_street = normalize(street)
-        wanted_house = normalize(house)
+                    lat = item.get("lat")
+                    lon = item.get("lon")
 
-        for item in data.get("results", []):
-            if item.get("country_code") != "ua":
-                continue
+                    if lat is None or lon is None:
+                        continue
 
-            result_street = normalize(item.get("street", ""))
-            result_house = normalize(item.get("housenumber", ""))
+                    lat = float(lat)
+                    lon = float(lon)
 
-            # Номер будинку має збігатися
-            if result_house != wanted_house:
-                continue
+                    # Київ та область
+                    if not (49.15 <= lat <= 51.85):
+                        continue
 
-            # Назва вулиці має збігатися
-            if not result_street or wanted_street not in result_street:
-                continue
+                    if not (29.15 <= lon <= 32.25):
+                        continue
 
-            lat = item.get("lat")
-            lon = item.get("lon")
+                    result_street = normalize(
+                        item.get("street", "")
+                    )
 
-            if lat is None or lon is None:
-                continue
+                    result_house = normalize(
+                        item.get("housenumber", "")
+                    )
 
-            lat = float(lat)
-            lon = float(lon)
+                    result_text = normalize(" ".join([
+                        item.get("name", ""),
+                        item.get("formatted", ""),
+                        item.get("street", ""),
+                        item.get("suburb", ""),
+                        item.get("district", ""),
+                        item.get("city", ""),
+                        item.get("county", "")
+                    ]))
 
-            # Перевіряємо, що адреса знаходиться в Києві або області
-            if not (49.15 <= lat <= 51.85):
-                continue
+                    # Для адреси з номером перевіряємо
+                    # і назву вулиці, і номер будинку
+                    if kind == "address":
+                        if result_house != wanted_house:
+                            continue
 
-            if not (29.15 <= lon <= 32.25):
-                continue
+                        if not result_street:
+                            continue
 
-            print(
-                f"✅ Знайдено адресу: {street} {house} "
-                f"→ {item.get('formatted', '')}"
-            )
+                        if wanted_place not in result_street:
+                            continue
 
-            return {
-                "name": f"{street} {house}",
-                "latitude": lat,
-                "longitude": lon
-            }
+                    # Для вулиці без номера
+                    elif kind == "street":
+                        if not result_street:
+                            continue
+
+                        if wanted_place not in result_street:
+                            continue
+
+                    # Для метро, ТРЦ, районів та населених пунктів
+                    else:
+                        words = [
+                            word for word in wanted_place.split()
+                            if len(word) > 2
+                            and word not in {
+                                "трц", "тц", "бц",
+                                "метро", "станція"
+                            }
+                        ]
+
+                        if not words:
+                            continue
+
+                        if not all(
+                            word in result_text
+                            for word in words
+                        ):
+                            continue
+
+                    result_name = (
+                        item.get("formatted")
+                        or f"{place} {house or ''}".strip()
+                    )
+
+                    print(
+                        "✅ AUTO LOCATION FOUND:",
+                        result_name,
+                        lat,
+                        lon
+                    )
+
+                    return {
+                        "name": result_name,
+                        "latitude": lat,
+                        "longitude": lon
+                    }
 
         print(
-            f"⚠️ Точну адресу не підтверджено: {street} {house}"
+            "⚠️ AUTO LOCATION: жодне місце не підтверджено"
         )
+
         return None
 
     except Exception as error:
-        print(f"❌ Помилка пошуку адреси: {error}")
+        print(
+            "❌ AUTO LOCATION ERROR:",
+            repr(error)
+        )
         return None
     
 # ================= ЗМІННІ КАРТИ =================
