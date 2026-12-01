@@ -2172,8 +2172,7 @@ async def find_location_in_announcement(text):
     for match in locality_pattern.finditer(clean_text):
         add_candidate("locality", match.group(1))
 
-    
-    # 7. Назви місць без додаткових слів
+        # 7. Назви місць без додаткових слів
     if not candidates:
         generic_pattern = re.compile(
             r"\b([А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’\-]+"
@@ -2183,11 +2182,8 @@ async def find_location_in_announcement(text):
         for match in generic_pattern.finditer(clean_text):
             add_candidate("locality", match.group(1))
 
+    # Якщо місце не знайдено
     if not candidates:
-        print("AUTO LOCATION: у тексті не знайдено місце")
-        return None
-
-        if not candidates:
         print("AUTO LOCATION: у тексті не знайдено місце")
         return None
 
@@ -2221,7 +2217,7 @@ async def find_location_in_announcement(text):
         timeout=timeout,
         headers=headers
     ) as session:
-
+        
         # 1. Пошук через Nominatim
         try:
             params = {
