@@ -2226,7 +2226,7 @@ async def find_location_in_announcement(text):
                     query = f"{place}, Київ, Україна"
 
                 elif kind == "metro":
-                    query = f"{place}, Київ, Україна"
+                    query = f"станція метро {place}, Київ, Україна"
 
                 elif kind == "landmark":
                     query = f"{place}, Київ, Україна"
@@ -2318,7 +2318,51 @@ async def find_location_in_announcement(text):
                         if wanted_place not in result_street:
                             continue
 
-                    # Метро, ТРЦ, райони та інші назви місць
+                    
+                    # СТАНЦІЯ МЕТРО — тільки точний збіг назви та типу об'єкта
+                    elif kind == "metro":
+                        result_name_normalized = normalize(item.get("name", ""))
+
+                        categories = item.get("categories") or []
+                        if isinstance(categories, str):
+                            categories = [categories]
+
+                        datasource = item.get("datasource") or {}
+                        raw_data = datasource.get("raw") or {}
+
+                        object_type = normalize(" ".join([
+                            str(category) for category in categories
+                        ] + [
+                            str(item.get("result_type", "")),
+                            str(item.get("category", "")),
+                            str(raw_data.get("railway", "")),
+                            str(raw_data.get("station", "")),
+                            str(raw_data.get("public_transport", "")),
+                            str(raw_data.get("subway", ""))
+                        ]))
+
+                        is_station = any(
+                            word in object_type
+                            for word in (
+                                "station",
+                                "subway",
+                                "metro",
+                                "railway"
+                            )
+                        )
+
+                        if result_name_normalized != wanted_place:
+                            continue
+
+                        if not is_station:
+                            continue
+
+                        result_city = normalize(item.get("city", ""))
+
+                        if "київ" not in result_city and "kyiv" not in result_city:
+                            continue
+
+                    # ТРЦ, райони та інші назви місць
                     else:
                         words = [
                             word for word in wanted_place.split()
