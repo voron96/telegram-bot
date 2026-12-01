@@ -1516,7 +1516,17 @@ async def geocode_address(request):
                 "formatted": item.get("formatted", ""),
                 "result_type": item.get("result_type", ""),
                 "rank": item.get("rank", {}),
-                "country_code": item.get("country_code", "")
+                "country_code": item.get("country_code", ""),
+
+                # Додаткова інформація про тип об'єкта
+                "category": item.get("category", ""),
+                "address_type": item.get("address_type", ""),
+                "name": item.get("name", ""),
+                "address_line1": item.get("address_line1", ""),
+                "address_line2": item.get("address_line2", ""),
+                "place_id": item.get("place_id", ""),
+                "osm_type": item.get("osm_type", ""),
+                "osm_id": item.get("osm_id", "")
             })
 
         return web.json_response({
