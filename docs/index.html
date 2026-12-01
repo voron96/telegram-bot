@@ -964,6 +964,7 @@ async function searchAddress() {
     );
   }
 
+  
   // --------------------------------------------------
   // 3. GEOAPIFY ЧЕРЕЗ RAILWAY
   // --------------------------------------------------
@@ -986,16 +987,25 @@ async function searchAddress() {
 
       return (data.results || []).map(function(item) {
 
-        // Шукаємо номер будинку в додаткових полях
-        const houseSource =
-          item.housenumber ||
-          item.address_line1 ||
-          item.formatted ||
-          '';
+        // Окремо перевіряємо кожне поле,
+        // щоб не втратити номер будинку.
 
-        const houseMatch = String(houseSource).match(
-          /\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i
-        );
+        const directHouse = String(
+          item.housenumber || ''
+        ).trim();
+
+        const lineMatch = String(
+          item.address_line1 || ''
+        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+
+        const formattedMatch = String(
+          item.formatted || ''
+        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+
+        const houseNumber =
+          directHouse ||
+          (lineMatch ? lineMatch[0] : '') ||
+          (formattedMatch ? formattedMatch[0] : '');
 
         return {
           lat: Number(item.lat),
@@ -1006,10 +1016,7 @@ async function searchAddress() {
           name: item.name || '',
           street: item.street || '',
 
-          housenumber: String(
-            item.housenumber ||
-            (houseMatch ? houseMatch[0] : '')
-          ).toLowerCase(),
+          housenumber: houseNumber.toLowerCase(),
 
           city: item.city || '',
           state: item.state || '',
