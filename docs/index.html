@@ -899,7 +899,7 @@ async function searchAddress() {
   function cleanQuery(value) {
     return String(value || '')
       .replace(
-        /^(станція метро|станция метро|метро|м\.?)\s*/i,
+        /^(станція метро|станция метро|метро|м\.)\s*/i,
         ''
       )
       .replace(
@@ -910,9 +910,9 @@ async function searchAddress() {
       .trim();
   }
 
-  const explicitMetro =
-    /^(станція метро|станция метро|метро|м\.?)\s*/i
-      .test(originalQuery);
+const explicitMetro =
+  /^(станція метро|станция метро|метро|м\.|м(?=\s))/i
+    .test(originalQuery);
 
   const query = cleanQuery(originalQuery);
 
