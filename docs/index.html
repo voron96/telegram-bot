@@ -1557,22 +1557,68 @@ async function searchAddress() {
   // 14. ПОШУК БУДИНКУ
   // --------------------------------------------------
 
-  function findExactHouse(results, houseNumber) {
-    const wantedNumber = String(houseNumber).toLowerCase();
+function findExactHouse(results, houseNumber) {
+  const wantedNumber = String(houseNumber)
+    .toLowerCase()
+    .trim();
 
-    const matches = results.filter(function(item) {
-      return (
-        item.housenumber === wantedNumber &&
-        (
-          nameMatches(item.street, placeName) ||
-          nameMatches(item.name, placeName) ||
-          normalize(item.label).includes(normalize(placeName))
-        )
-      );
-    });
+  const matches = results.filter(function(item) {
+    return (
+      String(item.housenumber || '').toLowerCase().trim() === wantedNumber &&
+      (
+        nameMatches(item.street, placeName) ||
+        nameMatches(item.name, placeName) ||
+        normalize(item.label).includes(normalize(placeName))
+      )
+    );
+  });
 
-    return matches[0] || null;
+  return matches[0] || null;
+}
+
+// Пошук найближчого будинку,
+// якщо точного номера немає.
+function findNearbyHouse(results, houseNumber) {
+  const match = String(houseNumber).match(/^(\d+)$/);
+
+  if (!match) {
+    return null;
   }
+
+  const wantedNumber = Number(match[1]);
+
+  const matches = results.filter(function(item) {
+    const foundNumber = String(item.housenumber || '')
+      .toLowerCase()
+      .trim();
+
+    // Беремо тільки звичайні числові номери.
+    if (!/^\d+$/.test(foundNumber)) {
+      return false;
+    }
+
+    const number = Number(foundNumber);
+
+    return (
+      number !== wantedNumber &&
+      Math.abs(number - wantedNumber) <= 4 &&
+      (
+        nameMatches(item.street, placeName) ||
+        nameMatches(item.name, placeName) ||
+        normalize(item.label).includes(normalize(placeName))
+      )
+    );
+  });
+
+  matches.sort(function(a, b) {
+    return (
+      Math.abs(Number(a.housenumber) - wantedNumber) -
+      Math.abs(Number(b.housenumber) - wantedNumber)
+    );
+  });
+
+  return matches[0] || null;
+}
 
   // --------------------------------------------------
   // 15. ПОКАЗ ЗНАЙДЕНОГО МІСЦЯ
@@ -1643,7 +1689,7 @@ async function searchAddress() {
       results = results.concat(originalResults);
     }
 
-    // ------------------------------------------------
+        // ------------------------------------------------
     // А. ПОШУК БУДИНКУ
     // ------------------------------------------------
 
@@ -1696,7 +1742,7 @@ async function searchAddress() {
       }
 
     } else {
-
+      
       // ------------------------------------------------
       // Б. ПОШУК НАЗВИ БЕЗ НОМЕРА БУДИНКУ
       // ------------------------------------------------
