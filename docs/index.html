@@ -1345,28 +1345,33 @@ async function searchAddress() {
   // 8. ВИЗНАЧЕННЯ ТИПУ ОБ'ЄКТА
   // --------------------------------------------------
 
-  function isMetro(item) {
+function isMetro(item) {
   const type = getItemType(item);
   const label = normalize(item.label);
   const name = normalize(item.name);
-  const street = normalize(item.street);
 
+  // Станція метро повинна бути саме в Києві,
+  // а не в іншому місті Київської області.
+  const isInKyiv =
+    Number(item.lat) >= 50.20 &&
+    Number(item.lat) <= 50.65 &&
+    Number(item.lon) >= 30.20 &&
+    Number(item.lon) <= 30.90;
+
+  if (!isInKyiv) {
+    return false;
+  }
+
+  // Приймаємо тільки станції, метро або підземку.
   return (
     type.includes('station') ||
     type.includes('subway') ||
     type.includes('metro') ||
-    type.includes('railway') ||
-    type.includes('public_transport') ||
-    type.includes('transport') ||
-
-    label.includes('метро') ||
     label.includes('станція метро') ||
     label.includes('станция метро') ||
-
+    label.includes('метро') ||
     name.includes('станція метро') ||
-    name.includes('станция метро') ||
-
-    street.includes('метро')
+    name.includes('станция метро')
   );
 }
 
