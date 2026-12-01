@@ -2213,6 +2213,7 @@ async def find_location_in_announcement(text):
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
 
+            
             for candidate in candidates:
                 kind = candidate["kind"]
                 place = candidate["place"]
@@ -2225,7 +2226,7 @@ async def find_location_in_announcement(text):
                     query = f"{place}, Київ, Україна"
 
                 elif kind == "metro":
-                    query = f"станція метро {place}, Київ, Україна"
+                    query = f"{place}, Київ, Україна"
 
                 elif kind == "landmark":
                     query = f"{place}, Київ, Україна"
@@ -2245,21 +2246,13 @@ async def find_location_in_announcement(text):
                     ) as response:
 
                         if response.status != 200:
-                            print(
-                                "GEOAPIFY ERROR:",
-                                response.status
-                            )
+                            print("GEOAPIFY ERROR:", response.status)
                             continue
 
-                        data = await response.json(
-                            content_type=None
-                        )
+                        data = await response.json(content_type=None)
 
                 except Exception as error:
-                    print(
-                        "GEOAPIFY REQUEST ERROR:",
-                        repr(error)
-                    )
+                    print("GEOAPIFY REQUEST ERROR:", repr(error))
                     continue
 
                 wanted_place = normalize(place)
@@ -2278,20 +2271,14 @@ async def find_location_in_announcement(text):
                     lat = float(lat)
                     lon = float(lon)
 
-                    # Київ та область
                     if not (49.15 <= lat <= 51.85):
                         continue
 
                     if not (29.15 <= lon <= 32.25):
                         continue
 
-                    result_street = normalize(
-                        item.get("street", "")
-                    )
-
-                    result_house = normalize(
-                        item.get("housenumber", "")
-                    )
+                    result_street = normalize(item.get("street", ""))
+                    result_house = normalize(item.get("housenumber", ""))
 
                     result_text = normalize(" ".join([
                         item.get("name", ""),
@@ -2303,18 +2290,27 @@ async def find_location_in_announcement(text):
                         item.get("county", "")
                     ]))
 
-                    # Для адреси з номером будинку
+                    # Адреса: якщо точного будинку немає,
+                    # дозволяємо найближчий знайдений будинок
+                    # на цій самій вулиці.
                     if kind == "address":
-                        if result_house != wanted_house:
-                            continue
-
                         if not result_street:
                             continue
 
                         if wanted_place not in result_street:
                             continue
 
-                    # Для вулиці без номера
+                        if not result_house:
+                            continue
+
+                        if result_house != wanted_house:
+                            print(
+                                "AUTO LOCATION: точного номера немає, "
+                                "використовуємо знайдений будинок:",
+                                result_house
+                            )
+
+                    # Вулиця без номера
                     elif kind == "street":
                         if not result_street:
                             continue
@@ -2322,24 +2318,22 @@ async def find_location_in_announcement(text):
                         if wanted_place not in result_street:
                             continue
 
-                    # Для метро, ТРЦ, районів та населених пунктів
+                    # Метро, ТРЦ, райони та інші назви місць
                     else:
                         words = [
                             word for word in wanted_place.split()
                             if len(word) > 2
                             and word not in {
                                 "трц", "тц", "бц",
-                                "метро", "станція"
+                                "метро", "станція",
+                                "біля", "район"
                             }
                         ]
 
                         if not words:
                             continue
 
-                        if not all(
-                            word in result_text
-                            for word in words
-                        ):
+                        if not all(word in result_text for word in words):
                             continue
 
                     result_name = (
@@ -2360,17 +2354,11 @@ async def find_location_in_announcement(text):
                         "longitude": lon
                     }
 
-        print(
-            "⚠️ AUTO LOCATION: жодне місце не підтверджено"
-        )
-
-        return None
+            print("⚠️ AUTO LOCATION: жодне місце не підтверджено")
+            return None
 
     except Exception as error:
-        print(
-            "❌ AUTO LOCATION ERROR:",
-            repr(error)
-        )
+        print("❌ AUTO LOCATION ERROR:", repr(error))
         return None
     
 # ================= ЗМІННІ КАРТИ =================
