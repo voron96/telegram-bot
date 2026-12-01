@@ -2220,7 +2220,7 @@ async def find_location_in_announcement(text):
     timeout = aiohttp.ClientTimeout(total=25)
 
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
 
             # Пошук через Geoapify на нашому сервері
             async def geo_search(search_text):
@@ -2268,11 +2268,6 @@ async def find_location_in_announcement(text):
                         continue
 
                 return results
-                
-                except (KeyError, TypeError, ValueError):
-                    continue
-
-            return results
 
         # Перевіряємо, чи результат належить потрібній вулиці
         def street_matches(item, street_name):
