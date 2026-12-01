@@ -2178,6 +2178,7 @@ async def find_location_in_announcement(text):
     for match in locality_pattern.finditer(clean_text):
         add_candidate("locality", match.group(1))
 
+    
     # 7. Назви місць без додаткових слів
     if not candidates:
         generic_pattern = re.compile(
@@ -2192,27 +2193,32 @@ async def find_location_in_announcement(text):
         print("AUTO LOCATION: у тексті не знайдено місце")
         return None
 
+    # Якщо розпізнано метро — шукаємо тільки цю станцію
+    metro_candidates = [
+        candidate
+        for candidate in candidates
+        if candidate["kind"] == "metro"
+    ]
+
+    if metro_candidates:
+        candidates = metro_candidates[:1]
+        print(
+            "AUTO LOCATION: шукаємо тільки станцію метро:",
+            candidates
+        )
+
     print(
         "AUTO LOCATION CANDIDATES:",
         candidates
     )
 
-    # Обмежуємо кількість запитів до геокодера
-    candidates = candidates[:6]
-
-    params_base = {
-        "format": "json",
-        "limit": 5,
-        "filter": "countrycode:ua",
-        "bias": "proximity:30.5234,50.4501",
-        "apiKey": api_key
-    }
+    # Не дозволяємо переходити до випадкових слів
+    candidates = candidates[:1]
 
     try:
         timeout = aiohttp.ClientTimeout(total=12)
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
-
             
             for candidate in candidates:
                 kind = candidate["kind"]
