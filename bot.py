@@ -1297,7 +1297,7 @@ async def geocode_address(request):
             except Exception:
                 return None
 
-        # ==========================================
+                # ==========================================
         # ЛОКАЛЬНИЙ ПОШУК У GEOPACKAGE
         # ==========================================
 
@@ -1325,11 +1325,16 @@ async def geocode_address(request):
                 house_number = normalize(house_match.group(1))
 
                 street_query = normalize(
-                    search_text.replace(
-                        house_match.group(1),
-                        " "
+                    re.sub(
+                        r"[^\w\s]",
+                        " ",
+                        search_text.replace(
+                            house_match.group(1),
+                            " "
+                        ),
+                        flags=re.UNICODE
                     )
-                )
+                ).strip()
 
             results = []
             seen = set()
@@ -1460,7 +1465,6 @@ async def geocode_address(request):
                 "LOCAL ADDRESS SEARCH ERROR:",
                 repr(error)
             )
-
         
         # ==========================================
         # ЯКЩО НЕ ЗНАЙШЛИ — GEOAPIFY
