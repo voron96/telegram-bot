@@ -865,16 +865,22 @@ homeButton.addEventListener('click', function() {
 });
 
 
+
 // ==================================================
-// 9. ПОШУК МІСЦЬ: МЕТРО, НАСЕЛЕНІ ПУНКТИ,
-// ВУЛИЦІ ТА БУДИНКИ
+// 9. УНІВЕРСАЛЬНИЙ ПОШУК МІСЦЬ
+// МЕТРО, МІСТА, СЕЛА, ВУЛИЦІ, БУДИНКИ,
+// ТРЦ, МАГАЗИНИ ТА ІНШІ ОБ'ЄКТИ
 // ==================================================
 
 async function searchAddress() {
   const originalQuery = addressInput.value.trim();
 
   if (!originalQuery) {
-    setStatus('Введіть назву міста, метро, вулиці або адресу.');
+    setStatus('Введіть назву міста, вулиці, адресу або об’єкта.');
+    return;
+  }
+
+  if (searchButton.disabled) {
     return;
   }
 
@@ -891,15 +897,23 @@ async function searchAddress() {
       .toLocaleLowerCase('uk-UA')
       .replace(/ё/g, 'е')
       .replace(/[’'`]/g, '')
-      .replace(/[.,]/g, ' ')
+      .replace(/[.,;:()[\]"]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
+  // Прибираємо службові слова на початку запиту.
+  // Важливо: "м." прибирається, але "Макарів" не змінюється.
+
   function cleanQuery(value) {
     return String(value || '')
+      .trim()
       .replace(
         /^(станція метро|станция метро|метро|м\.)\s*/i,
+        ''
+      )
+      .replace(
+        /^(трц|тц|торговий центр|торговельний центр|торговый центр|торговый комплекс|shopping mall)\s+/i,
         ''
       )
       .replace(
@@ -910,11 +924,15 @@ async function searchAddress() {
       .trim();
   }
 
-const explicitMetro =
-  /^(станція метро|станция метро|метро|м\.|м(?=\s))/i
-    .test(originalQuery);
+  // Чи користувач явно шукає метро?
 
-  const query = cleanQuery(originalQuery);
+  const explicitMetro =
+    /^(станція метро|станция метро|метро|м\.)\s*/i
+      .test(originalQuery);
+
+  const query = cleanQuery(originalQuery) || originalQuery;
+
+  // Визначаємо, чи введено номер будинку.
 
   const houseMatch = query.match(
     /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*$)/i
@@ -928,7 +946,11 @@ const explicitMetro =
     ? query.slice(0, houseMatch.index).trim()
     : query;
 
-  const normalizedName = normalize(placeName);
+  if (!placeName) {
+    setStatus('Введіть назву місця або вулиці.');
+    searchButton.disabled = false;
+    return;
+  }
 
   // --------------------------------------------------
   // 2. ПЕРЕВІРКА КООРДИНАТ
@@ -943,7 +965,7 @@ const explicitMetro =
   }
 
   // --------------------------------------------------
-  // 3. ЗАПИТ ДО GEOAPIFY ЧЕРЕЗ RAILWAY
+  // 3. GEOAPIFY ЧЕРЕЗ RAILWAY
   // --------------------------------------------------
 
   async function searchGeoapify(searchText) {
@@ -971,6 +993,7 @@ const explicitMetro =
 
           name: item.name || '',
           street: item.street || '',
+
           housenumber: String(
             item.housenumber || ''
           ).toLowerCase(),
@@ -981,6 +1004,9 @@ const explicitMetro =
           suburb: item.suburb || '',
 
           resultType: item.result_type || '',
+          objectClass: item.category || '',
+          addressType: item.address_type || '',
+
           source: 'geoapify'
         };
       }).filter(function(item) {
@@ -994,7 +1020,7 @@ const explicitMetro =
   }
 
   // --------------------------------------------------
-  // 4. ЗАПИТ ДО NOMINATIM
+  // 4. NOMINATIM
   // --------------------------------------------------
 
   async function searchNominatim(searchText) {
@@ -1025,6 +1051,7 @@ const explicitMetro =
 
       return data.map(function(item) {
         const address = item.address || {};
+        const extra = item.extratags || {};
 
         return {
           lat: Number(item.lat),
@@ -1034,7 +1061,7 @@ const explicitMetro =
 
           name:
             item.name ||
-            item.namedetails?.name ||
+            (item.namedetails && item.namedetails.name) ||
             '',
 
           street:
@@ -1066,6 +1093,9 @@ const explicitMetro =
           resultType: item.type || '',
           objectClass: item.class || '',
           addressType: item.addresstype || '',
+
+          extraTags: extra,
+
           source: 'nominatim'
         };
       }).filter(function(item) {
@@ -1079,7 +1109,7 @@ const explicitMetro =
   }
 
   // --------------------------------------------------
-  // 5. ЗАПИТ ДО PHOTON
+  // 5. PHOTON
   // --------------------------------------------------
 
   async function searchPhoton(searchText) {
@@ -1136,6 +1166,7 @@ const explicitMetro =
 
           resultType: p.osm_value || '',
           objectClass: p.osm_key || '',
+
           source: 'photon'
         };
       }).filter(function(item) {
@@ -1149,19 +1180,69 @@ const explicitMetro =
   }
 
   // --------------------------------------------------
-  // 6. ЗАПУСК УСІХ ДЖЕРЕЛ ПОШУКУ
+  // 6. ШВИДКИЙ ПОШУК У ТРЬОХ ДЖЕРЕЛАХ ОДНОЧАСНО
   // --------------------------------------------------
 
-  async function searchAll(searchText) {
-    const geo = await searchGeoapify(searchText);
-    const nominatim = await searchNominatim(searchText);
-    const photon = await searchPhoton(searchText);
+  // Кеш діє протягом цієї сесії карти.
+  // Повторний пошук тієї самої назви не робить
+  // три нові мережеві запити.
 
-    return [
-      ...geo,
-      ...nominatim,
-      ...photon
+  const cache = searchAddress.cache ||
+    (searchAddress.cache = new Map());
+
+  async function searchAll(searchText) {
+    const cacheKey = normalize(searchText);
+    const now = Date.now();
+
+    const cached = cache.get(cacheKey);
+
+    if (cached && now - cached.time < 120000) {
+      return cached.results;
+    }
+
+    // Усі три сервіси запускаються паралельно.
+
+    const responses = await Promise.all([
+      searchGeoapify(searchText),
+      searchNominatim(searchText),
+      searchPhoton(searchText)
+    ]);
+
+    const allResults = [
+      ...responses[0],
+      ...responses[1],
+      ...responses[2]
     ];
+
+    // Прибираємо дублікати з однаковими координатами.
+
+    const uniqueResults = [];
+    const seen = new Set();
+
+    for (const item of allResults) {
+      const key =
+        item.lat.toFixed(5) + ',' +
+        item.lon.toFixed(5);
+
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueResults.push(item);
+      }
+    }
+
+    // Обмежуємо розмір кешу.
+
+    if (cache.size > 60) {
+      const firstKey = cache.keys().next().value;
+      cache.delete(firstKey);
+    }
+
+    cache.set(cacheKey, {
+      time: now,
+      results: uniqueResults
+    });
+
+    return uniqueResults;
   }
 
   // --------------------------------------------------
@@ -1176,8 +1257,14 @@ const explicitMetro =
       return false;
     }
 
+    if (found === wanted) {
+      return true;
+    }
+
+    // Дозволяємо повну назву з додатковими словами:
+    // "ТРЦ Respublika Park" для запиту "Respublika".
+
     return (
-      found === wanted ||
       found.startsWith(wanted + ' ') ||
       found.endsWith(' ' + wanted) ||
       found.includes(' ' + wanted + ' ')
@@ -1193,139 +1280,261 @@ const explicitMetro =
     );
   }
 
-  // --------------------------------------------------
-  // 8. ПОШУК СТАНЦІЇ МЕТРО
-  // --------------------------------------------------
-
-  async function findMetroStation() {
-    const metroQueries = [
-      'станція метро ' + placeName + ' Київ',
-      'метро ' + placeName + ' Київ'
-    ];
-
-    for (const metroQuery of metroQueries) {
-      const results = await searchAll(metroQuery);
-
-      const station = results.find(function(item) {
-        const type = normalize(
-          item.resultType + ' ' + item.objectClass
-        );
-
-        const label = normalize(item.label);
-        const name = normalize(getPlaceName(item));
-
-        const isStation =
-          type.includes('station') ||
-          label.includes('метро') ||
-          label.includes('станція метро') ||
-          label.includes('станция метро');
-
-        const matchesName =
-          nameMatches(name, placeName) ||
-          nameMatches(label, placeName);
-
-        return isStation && matchesName;
-      });
-
-      if (station) {
-        return station;
-      }
-    }
-
-    return null;
+  function getItemType(item) {
+    return normalize(
+      [
+        item.resultType,
+        item.objectClass,
+        item.addressType
+      ].join(' ')
+    );
   }
 
   // --------------------------------------------------
-  // 9. ПОШУК НАСЕЛЕНОГО ПУНКТУ
+  // 8. ВИЗНАЧЕННЯ ТИПУ ОБ'ЄКТА
   // --------------------------------------------------
 
-  async function findSettlement() {
-    const results = await searchAll(placeName);
-
-    return results.find(function(item) {
-      const type = normalize(
-        item.resultType + ' ' + item.objectClass
-      );
-
-      const label = normalize(item.label);
-      const name = normalize(getPlaceName(item));
-
-      const isSettlement =
-        type.includes('city') ||
-        type.includes('town') ||
-        type.includes('village') ||
-        type.includes('municipality') ||
-        type.includes('hamlet') ||
-        type.includes('locality') ||
-        type.includes('administrative') ||
-        type.includes('place');
-
-      const matchesName =
-        nameMatches(name, placeName) ||
-        nameMatches(label, placeName);
-
-      return isSettlement && matchesName;
-    }) || null;
-  }
-
-  // --------------------------------------------------
-  // 10. ПОШУК ВУЛИЦІ
-  // --------------------------------------------------
-
-  function streetMatches(item) {
-    const foundStreet = normalize(item.street);
-    const foundName = normalize(item.name);
+  function isMetro(item) {
+    const type = getItemType(item);
+    const label = normalize(item.label);
 
     return (
-      nameMatches(foundStreet, placeName) ||
-      nameMatches(foundName, placeName)
+      type.includes('station') ||
+      type.includes('subway') ||
+      type.includes('metro') ||
+      label.includes('метро') ||
+      label.includes('станція метро') ||
+      label.includes('станция метро')
     );
   }
 
-  async function findStreet() {
-    const results = await searchAll(
-      placeName + ', Київ'
+  function isSettlement(item) {
+    const type = getItemType(item);
+
+    return (
+      type.includes('city') ||
+      type.includes('town') ||
+      type.includes('village') ||
+      type.includes('municipality') ||
+      type.includes('hamlet') ||
+      type.includes('locality') ||
+      type.includes('administrative') ||
+      type.includes('place')
+    );
+  }
+
+  function isStreet(item) {
+    const type = getItemType(item);
+
+    return (
+      type.includes('street') ||
+      type.includes('road') ||
+      type.includes('residential') ||
+      type.includes('highway') ||
+      type.includes('pedestrian') ||
+      type.includes('living_street')
+    );
+  }
+
+  function isPOI(item) {
+    const type = getItemType(item);
+    const extra = item.extraTags || {};
+
+    const poiWords = [
+      'shop',
+      'mall',
+      'supermarket',
+      'commercial',
+      'retail',
+      'amenity',
+      'hospital',
+      'clinic',
+      'pharmacy',
+      'school',
+      'university',
+      'college',
+      'kindergarten',
+      'restaurant',
+      'cafe',
+      'cinema',
+      'theatre',
+      'museum',
+      'attraction',
+      'tourism',
+      'leisure',
+      'park',
+      'sports',
+      'stadium',
+      'station',
+      'bus_station',
+      'railway',
+      'public_transport',
+      'bank',
+      'atm',
+      'post_office',
+      'fuel',
+      'marketplace',
+      'office',
+      'healthcare',
+      'building'
+    ];
+
+    const typeMatches = poiWords.some(function(word) {
+      return type.includes(word);
+    });
+
+    const extraMatches = Boolean(
+      extra.shop ||
+      extra.amenity ||
+      extra.tourism ||
+      extra.leisure ||
+      extra.healthcare ||
+      extra.office ||
+      extra.brand ||
+      extra.operator
     );
 
-    return results.find(function(item) {
-      const type = normalize(
-        item.resultType + ' ' + item.objectClass
+    return typeMatches || extraMatches;
+  }
+
+  // --------------------------------------------------
+  // 9. ОЦІНКА РЕЗУЛЬТАТІВ
+  // --------------------------------------------------
+
+  function getNameScore(item, requestedName) {
+    const wanted = normalize(requestedName);
+    const name = normalize(item.name);
+    const label = normalize(item.label);
+
+    let score = 0;
+
+    if (name === wanted) {
+      score += 100;
+    } else if (nameMatches(name, wanted)) {
+      score += 70;
+    }
+
+    if (label === wanted) {
+      score += 60;
+    } else if (nameMatches(label, wanted)) {
+      score += 35;
+    }
+
+    if (isPOI(item)) {
+      score += 10;
+    }
+
+    if (isSettlement(item)) {
+      score += 10;
+    }
+
+    if (isStreet(item)) {
+      score += 5;
+    }
+
+    return score;
+  }
+
+  function bestMatch(results, requestedName, filter) {
+    const matches = results.filter(function(item) {
+      const nameMatchesQuery =
+        nameMatches(getPlaceName(item), requestedName) ||
+        nameMatches(item.label, requestedName);
+
+      return (
+        nameMatchesQuery &&
+        (!filter || filter(item))
       );
+    });
 
-      const isStreet =
-        type.includes('street') ||
-        type.includes('road') ||
-        type.includes('residential') ||
-        type.includes('highway') ||
-        Boolean(item.street);
+    matches.sort(function(a, b) {
+      return (
+        getNameScore(b, requestedName) -
+        getNameScore(a, requestedName)
+      );
+    });
 
-      return isStreet && streetMatches(item);
-    }) || null;
+    return matches[0] || null;
   }
 
   // --------------------------------------------------
-  // 11. ПОШУК КОНКРЕТНОГО БУДИНКУ
+  // 10. ПОШУК МЕТРО
   // --------------------------------------------------
 
-  async function findExactHouse(houseNumber) {
-    const results = await searchAll(
-      placeName + ' ' + houseNumber + ', Київ'
+  function findMetroStation(results) {
+    return bestMatch(
+      results,
+      placeName,
+      isMetro
     );
-
-    return results.find(function(item) {
-      const exactNumber =
-        item.housenumber === String(houseNumber).toLowerCase();
-
-      const streetFound =
-        streetMatches(item) ||
-        normalize(item.label).includes(normalize(placeName));
-
-      return exactNumber && streetFound;
-    }) || null;
   }
 
   // --------------------------------------------------
-  // 12. ПОКАЗ ЗНАЙДЕНОГО МІСЦЯ
+  // 11. ПОШУК НАСЕЛЕНОГО ПУНКТУ
+  // --------------------------------------------------
+
+  function findSettlement(results) {
+    return bestMatch(
+      results,
+      placeName,
+      isSettlement
+    );
+  }
+
+  // --------------------------------------------------
+  // 12. ПОШУК ТРЦ, МАГАЗИНІВ ТА ІНШИХ ОБ'ЄКТІВ
+  // --------------------------------------------------
+
+  function findPOI(results) {
+    return bestMatch(
+      results,
+      placeName,
+      function(item) {
+        return (
+          isPOI(item) &&
+          !isMetro(item) &&
+          !isSettlement(item) &&
+          !isStreet(item)
+        );
+      }
+    );
+  }
+
+  // --------------------------------------------------
+  // 13. ПОШУК ВУЛИЦІ
+  // --------------------------------------------------
+
+  function findStreet(results) {
+    return bestMatch(
+      results,
+      placeName,
+      isStreet
+    );
+  }
+
+  // --------------------------------------------------
+  // 14. ПОШУК БУДИНКУ
+  // --------------------------------------------------
+
+  function findExactHouse(results, houseNumber) {
+    const wantedNumber = String(houseNumber).toLowerCase();
+
+    const matches = results.filter(function(item) {
+      return (
+        item.housenumber === wantedNumber &&
+        (
+          nameMatches(item.street, placeName) ||
+          nameMatches(item.name, placeName) ||
+          normalize(item.label).includes(normalize(placeName))
+        )
+      );
+    });
+
+    return matches[0] || null;
+  }
+
+  // --------------------------------------------------
+  // 15. ПОКАЗ ЗНАЙДЕНОГО МІСЦЯ
   // --------------------------------------------------
 
   function showSelectedPlace(item, message) {
@@ -1358,7 +1567,7 @@ const explicitMetro =
   }
 
   // --------------------------------------------------
-  // 13. ОСНОВНА ЛОГІКА ПОШУКУ
+  // 16. ОСНОВНА ЛОГІКА ПОШУКУ
   // --------------------------------------------------
 
   try {
@@ -1367,72 +1576,76 @@ const explicitMetro =
 
     setStatus('Шукаємо місце...');
 
-    // А. Якщо введено номер будинку
-    if (requestedHouse) {
-      setStatus('Шукаємо будинок ' + requestedHouse + '...');
+    // Спочатку виконуємо один загальний пошук.
 
-      selectedPlace = await findExactHouse(requestedHouse);
+  
+    let results = await searchAll(
+      requestedHouse
+        ? placeName + ' ' + requestedHouse + ', Київ'
+        : placeName
+    );
+
+    // Якщо очищений запит не дав відповідного результату,
+    // пробуємо початковий текст.
+
+    if (
+      normalize(originalQuery) !== normalize(placeName) &&
+      !results.some(function(item) {
+        return (
+          nameMatches(getPlaceName(item), placeName) ||
+          nameMatches(item.label, placeName)
+        );
+      })
+    ) {
+      const originalResults = await searchAll(originalQuery);
+
+      results = results.concat(originalResults);
+    }
+
+    // ------------------------------------------------
+    // А. ПОШУК БУДИНКУ
+    // ------------------------------------------------
+
+    if (requestedHouse) {
+      setStatus('Шукаємо адресу будинку ' + requestedHouse + '...');
+
+      selectedPlace = findExactHouse(
+        results,
+        requestedHouse
+      );
 
       if (selectedPlace) {
         resultMessage = '✅ Знайдено точну адресу:';
 
       } else {
-        // Перевіряємо номер без літери
+        // Якщо номер містить літеру або частину через /,
+        // пробуємо знайти основний номер.
+
         const baseMatch = requestedHouse.match(/^(\d+)/);
         const baseHouse = baseMatch ? baseMatch[1] : '';
 
         if (baseHouse && baseHouse !== requestedHouse) {
-          selectedPlace = await findExactHouse(baseHouse);
+          const baseResults = await searchAll(
+            placeName + ' ' + baseHouse + ', Київ'
+          );
+
+          selectedPlace = findExactHouse(
+            baseResults,
+            baseHouse
+          );
 
           if (selectedPlace) {
             resultMessage =
-              '⚠️ Будинок ' + requestedHouse +
-              ' не знайдено. Показано будинок ' +
+              '⚠️ Точний номер не знайдено. Показано будинок ' +
               baseHouse + ':';
           }
         }
 
-        // Шукаємо найближчі номери
-        if (!selectedPlace && baseHouse) {
-          const number = Number(baseHouse);
+        // Якщо точного будинку немає,
+        // показуємо знайдену вулицю.
 
-          for (let distance = 1; distance <= 10; distance++) {
-            const candidates = [
-              number - distance,
-              number + distance
-            ].filter(function(value) {
-              return value > 0;
-            });
-
-            for (const candidate of candidates) {
-              setStatus(
-                'Перевіряємо сусідній будинок ' +
-                candidate + '...'
-              );
-
-              selectedPlace = await findExactHouse(
-                String(candidate)
-              );
-
-              if (selectedPlace) {
-                resultMessage =
-                  '⚠️ Будинок ' + requestedHouse +
-                  ' не знайдено. Показано найближчий знайдений будинок ' +
-                  candidate + ':';
-
-                break;
-              }
-            }
-
-            if (selectedPlace) {
-              break;
-            }
-          }
-        }
-
-        // Якщо будинку немає — показуємо вулицю
         if (!selectedPlace) {
-          selectedPlace = await findStreet();
+          selectedPlace = findStreet(results);
 
           if (selectedPlace) {
             resultMessage =
@@ -1442,46 +1655,91 @@ const explicitMetro =
       }
 
     } else {
-      // Б. Якщо введено назву без номера будинку
 
-      // Спочатку метро, якщо користувач явно ввів "метро"
-      // або шукає назву, яка може бути станцією.
-      setStatus('Перевіряємо станції метро...');
+      // ------------------------------------------------
+      // Б. ПОШУК НАЗВИ БЕЗ НОМЕРА БУДИНКУ
+      // ------------------------------------------------
 
-      selectedPlace = await findMetroStation();
+      // Метро шукаємо першим лише тоді,
+      // коли користувач явно написав "метро" або "м.".
 
-      if (selectedPlace) {
-        resultMessage = '🚇 Знайдено станцію метро:';
+      if (explicitMetro) {
+        setStatus('Шукаємо станцію метро...');
 
-      } else {
-        // Потім населений пункт: Макарів, Білогородка тощо
+        selectedPlace = findMetroStation(results);
+
+        if (selectedPlace) {
+          resultMessage = '🚇 Знайдено станцію метро:';
+        }
+      }
+
+      // Населений пункт: Київ, Макарів, Бровари тощо.
+
+      if (!selectedPlace) {
         setStatus('Перевіряємо населені пункти...');
 
-        selectedPlace = await findSettlement();
+        selectedPlace = findSettlement(results);
 
         if (selectedPlace) {
           resultMessage = '📍 Знайдено населений пункт:';
+        }
+      }
 
-        } else {
-          // Якщо це не населений пункт — шукаємо вулицю
-          setStatus('Шукаємо вулицю...');
+      // Торгові центри, магазини, лікарні,
+      // аптеки, школи, парки та інші об'єкти.
 
-          selectedPlace = await findStreet();
+      if (!selectedPlace) {
+        setStatus('Шукаємо торгові центри та інші об’єкти...');
 
-          if (selectedPlace) {
-            resultMessage = '🔎 Знайдено вулицю:';
+        selectedPlace = findPOI(results);
+
+        if (selectedPlace) {
+          resultMessage = '🏢 Знайдено об’єкт:';
+        }
+      }
+
+      // Якщо це вулиця — шукаємо її.
+
+      if (!selectedPlace) {
+        setStatus('Шукаємо вулицю...');
+
+        selectedPlace = findStreet(results);
+
+        if (selectedPlace) {
+          resultMessage = '🔎 Знайдено вулицю:';
+        }
+      }
+
+      // Остання перевірка: названий об'єкт,
+      // який сервіс повернув без зрозумілої категорії.
+      // Не приймаємо за нього вулиці та населені пункти.
+
+      if (!selectedPlace) {
+        selectedPlace = bestMatch(
+          results,
+          placeName,
+          function(item) {
+            return (
+              !isMetro(item) &&
+              !isSettlement(item) &&
+              !isStreet(item)
+            );
           }
+        );
+
+        if (selectedPlace) {
+          resultMessage = '📍 Знайдено місце:';
         }
       }
     }
 
-    // --------------------------------------------------
-    // 14. РЕЗУЛЬТАТ
-    // --------------------------------------------------
+    // ------------------------------------------------
+    // 17. РЕЗУЛЬТАТ
+    // ------------------------------------------------
 
     if (!selectedPlace) {
       setStatus(
-        'Місце не знайдено. Спробуйте інше написання.'
+        'Місце не знайдено. Спробуйте коротшу назву або інше написання.'
       );
       return;
     }
@@ -1522,6 +1780,7 @@ searchButton.addEventListener('click', searchAddress);
 
 addressInput.addEventListener('keydown', function(event) {
   if (event.key === 'Enter') {
+    event.preventDefault();
     searchAddress();
   }
 });
