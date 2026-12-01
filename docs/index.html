@@ -1336,18 +1336,29 @@ async function searchAddress() {
   // --------------------------------------------------
 
   function isMetro(item) {
-    const type = getItemType(item);
-    const label = normalize(item.label);
+  const type = getItemType(item);
+  const label = normalize(item.label);
+  const name = normalize(item.name);
+  const street = normalize(item.street);
 
-    return (
-      type.includes('station') ||
-      type.includes('subway') ||
-      type.includes('metro') ||
-      label.includes('метро') ||
-      label.includes('станція метро') ||
-      label.includes('станция метро')
-    );
-  }
+  return (
+    type.includes('station') ||
+    type.includes('subway') ||
+    type.includes('metro') ||
+    type.includes('railway') ||
+    type.includes('public_transport') ||
+    type.includes('transport') ||
+
+    label.includes('метро') ||
+    label.includes('станція метро') ||
+    label.includes('станция метро') ||
+
+    name.includes('станція метро') ||
+    name.includes('станция метро') ||
+
+    street.includes('метро')
+  );
+}
 
   function isSettlement(item) {
     const type = getItemType(item);
