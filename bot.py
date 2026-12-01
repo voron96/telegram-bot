@@ -2262,6 +2262,23 @@ async def find_location_in_announcement(text):
                             continue
 
                         data = await response.json(content_type=None)
+                        
+                        print("========== GEOAPIFY ВІДПОВІДЬ ==========")
+
+                        for result in data.get("results", [])[:5]:
+                            print(
+                                "НАЗВА:", result.get("name"),
+                                "| ПОВНА АДРЕСА:", result.get("formatted"),
+                                "| ТИП:", result.get("result_type"),
+                                "| КАТЕГОРІЇ:", result.get("categories"),
+                                "| МІСТО:", result.get("city"),
+                                "| КРАЇНА:", result.get("country"),
+                                "| КООРДИНАТИ:",
+                                result.get("lat"),
+                                result.get("lon")
+                            )
+
+                        print("========================================")
 
                 except Exception as error:
                     print("GEOAPIFY REQUEST ERROR:", repr(error))
