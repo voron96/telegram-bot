@@ -1689,7 +1689,8 @@ function findNearbyHouse(results, houseNumber) {
       results = results.concat(originalResults);
     }
 
-        // ------------------------------------------------
+    
+    // ------------------------------------------------
     // А. ПОШУК БУДИНКУ
     // ------------------------------------------------
 
@@ -1729,6 +1730,23 @@ function findNearbyHouse(results, houseNumber) {
         }
 
         // Якщо точного будинку немає,
+        // шукаємо найближчий номер у межах ±4.
+
+        if (!selectedPlace) {
+          selectedPlace = findNearbyHouse(
+            results,
+            requestedHouse
+          );
+
+          if (selectedPlace) {
+            resultMessage =
+              '⚠️ Будинок №' + requestedHouse +
+              ' не знайдено. Показано найближчий будинок №' +
+              selectedPlace.housenumber + ':';
+          }
+        }
+
+        // Якщо сусідніх будинків також немає,
         // показуємо знайдену вулицю.
 
         if (!selectedPlace) {
