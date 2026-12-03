@@ -1541,7 +1541,7 @@ async def geocode_address(request):
 
         timeout = aiohttp.ClientTimeout(total=15)
 
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 "https://api.geoapify.com/v1/geocode/search",
                 params=params
