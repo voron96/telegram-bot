@@ -1445,53 +1445,15 @@ async def geocode_address(request):
 
             return results
 
-        
         # ==========================================
-        # СПОЧАТКУ ШУКАЄМО ЛОКАЛЬНО
+        # ЛОКАЛЬНУ БАЗУ ПОКИ НЕ ВИКОРИСТОВУЄМО
         # ==========================================
 
-        # Якщо в запиті вказана область,
-        # це пошук населеного пункту, а не вулиці.
-        is_locality_query = bool(
-            re.search(
-                r"\b(область|обл\.?)\b",
-                query,
-                re.IGNORECASE
-            )
+        print(
+            "LOCAL SEARCH: пропускаємо, шукаємо повну адресу через Geoapify:",
+            query
         )
 
-        if is_locality_query:
-            print(
-                "LOCAL SEARCH: пропускаємо пошук вулиць "
-                "для населеного пункту:",
-                query
-            )
-
-        else:
-            try:
-                local_results = await asyncio.to_thread(
-                    search_local_database,
-                    query
-                )
-
-                if local_results:
-                    print(
-                        "LOCAL ADDRESS SEARCH FOUND:",
-                        len(local_results)
-                    )
-
-                    return web.json_response({
-                        "results": local_results
-                    })
-
-                print("LOCAL ADDRESS SEARCH: NO RESULTS")
-
-            except Exception as error:
-                print(
-                    "LOCAL ADDRESS SEARCH ERROR:",
-                    repr(error)
-                )
-        
         # ==========================================
         # ЯКЩО НЕ ЗНАЙШЛИ — GEOAPIFY
         # ==========================================
@@ -1504,30 +1466,11 @@ async def geocode_address(request):
                 "error": "Адресу не знайдено в локальній базі, Geoapify API key відсутній"
             })
 
-        # Якщо локально не знайдено будинок,
-        # шукаємо вулицю без номера
+        # ==========================================
+        # ШУКАЄМО ПОВНУ АДРЕСУ З НОМЕРОМ БУДИНКУ
+        # ==========================================
+
         geoapify_query = query
-
-        house_match = re.search(
-            r"\b(\d+[a-zа-яіїє]?(?:[-/]\d+[a-zа-яіїє]?)?)\b",
-            query,
-            re.IGNORECASE
-        )
-
-        if house_match:
-            geoapify_query = re.sub(
-                re.escape(house_match.group(1)),
-                " ",
-                query,
-                count=1,
-                flags=re.IGNORECASE
-            )
-
-            geoapify_query = re.sub(
-                r"\s+",
-                " ",
-                geoapify_query
-            ).strip(" ,.-")
 
         print("GEOAPIFY QUERY:", geoapify_query)
 
@@ -1603,10 +1546,6 @@ async def geocode_address(request):
                 "osm_type": item.get("osm_type", ""),
                 "osm_id": item.get("osm_id", "")
             })
-
-        return web.json_response({
-            "results": results
-        })
 
         return web.json_response({
             "results": results
