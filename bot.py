@@ -293,6 +293,7 @@ async def auto_detect_vacancy_location(
     return
 
 
+
 # ================= КНОПКА ТА АВТОМАТИЧНЕ ДОДАВАННЯ МІТКИ =================
 
 async def add_pin_button(update, context):
@@ -313,8 +314,10 @@ async def add_pin_button(update, context):
 
     request_id = secrets.token_urlsafe(8)
 
+    # Запит діє 50 хвилин.
+    # Автоматичне розміщення — через 45 хвилин.
     expires = (
-        datetime.utcnow() + timedelta(minutes=5)
+        datetime.utcnow() + timedelta(minutes=50)
     ).isoformat()
 
     message_text = (
@@ -328,7 +331,7 @@ async def add_pin_button(update, context):
 
     try:
         app_url = (
-            f"https://t.me/PartTimeJobHub_bot_bot"
+            "https://t.me/PartTimeJobHub_bot_bot"
             f"?startapp={request_id}"
         )
 
@@ -339,6 +342,7 @@ async def add_pin_button(update, context):
             )
         ]])
 
+        # 1. ОДРАЗУ ДОДАЄМО КНОПКУ ПІД ОГОЛОШЕННЯМ
         sent = await msg.reply_text(
             f"Автор оголошення: {user_link(user)}",
             reply_markup=keyboard,
@@ -362,6 +366,10 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
+        loop = asyncio.get_running_loop()
+        started_at = loop.time()
+
+        # 2. ЗАПУСКАЄМО ВИДАЛЕННЯ ЗАПИТУ ЧЕРЕЗ 50 ХВИЛИН
         asyncio.create_task(
             expire_map_request(
                 context,
@@ -371,126 +379,159 @@ async def add_pin_button(update, context):
             )
         )
 
-        # ---------- АВТОМАТИЧНИЙ ПОШУК АДРЕСИ ----------
+        # 3. ПОШУК АДРЕСИ ВИКОНУЄТЬСЯ У ФОНІ
+        async def auto_add_marker():
+            try:
+                await asyncio.sleep(45)
 
-        await asyncio.sleep(45)
+                detected = await find_location_in_announcement(
+                    message_text
+                )
 
-        detected = await find_location_in_announcement(message_text)
-
-        if not detected:
-            print("AUTO MAP: адресу в оголошенні не знайдено")
-            return
-
-        print("AUTO MAP SEARCH:", detected)
-
-        api_url = (
-            "https://telegram-bot-production-b3fe24ca.up.railway.app"
-            "/api/geocode"
-        )
-
-        timeout = aiohttp.ClientTimeout(total=20)
-
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(
-                api_url,
-                params={"text": detected}
-            ) as response:
-
-                if response.status != 200:
-                    print("AUTO MAP GEOCODE HTTP ERROR:", response.status)
+                if not detected:
+                    print("AUTO MAP: адресу в оголошенні не знайдено")
                     return
 
-                geocode_data = await response.json()
+                print("AUTO MAP SEARCH:", detected)
 
-        results = geocode_data.get("results", [])
-
-        print("AUTO MAP GEOCODE RESULTS:", results[:3])
-
-        if not results:
-            print("AUTO MAP: координати не знайдено")
-            return
-
-        place = results[0]
-
-        latitude = float(place["lat"])
-        longitude = float(place["lon"])
-
-        if not (
-            -90 <= latitude <= 90
-            and -180 <= longitude <= 180
-        ):
-            print("AUTO MAP: некоректні координати")
-            return
-
-        label = str(
-            place.get("formatted") or detected
-        )[:200]
-
-        # ---------- АВТОМАТИЧНЕ ЗБЕРЕЖЕННЯ МІТКИ ----------
-
-        created = datetime.utcnow()
-        marker_expires = created + timedelta(hours=12)
-
-        with sqlite3.connect(MAP_DB) as db:
-            cursor = db.execute("""
-                INSERT INTO vacancy_markers
-                (
-                    user_id, chat_id, message_id, text,
-                    latitude, longitude, label,
-                    created_at, expires_at,
-                    button_message_id, is_closed
+                api_url = (
+                    "https://telegram-bot-production-b3fe24ca.up.railway.app"
+                    "/api/geocode"
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-            """, (
-                user.id,
-                msg.chat_id,
-                msg.message_id,
-                message_text,
-                latitude,
-                longitude,
-                label,
-                created.isoformat(),
-                marker_expires.isoformat(),
-                sent.message_id
-            ))
 
-            marker_id = cursor.lastrowid
+                timeout = aiohttp.ClientTimeout(total=20)
 
-            db.execute("""
-                DELETE FROM pending_map_requests
-                WHERE request_id = ?
-            """, (request_id,))
+                async with aiohttp.ClientSession(
+                    timeout=timeout
+                ) as session:
+                    async with session.get(
+                        api_url,
+                        params={"text": detected}
+                    ) as response:
 
-        # ---------- ЗАМІНА КНОПКИ ----------
+                        if response.status != 200:
+                            print(
+                                "AUTO MAP GEOCODE HTTP ERROR:",
+                                response.status
+                            )
+                            return
 
-        view_url = (
-            "https://t.me/PartTimeJobHub_bot_bot"
-            f"?startapp=marker_{marker_id}"
-        )
+                        geocode_data = await response.json()
 
-        view_keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                "🗺 Переглянути оголошення на карті",
-                url=view_url
-            )
-        ]])
+                results = geocode_data.get("results", [])
 
-        await context.bot.edit_message_reply_markup(
-            chat_id=msg.chat_id,
-            message_id=sent.message_id,
-            reply_markup=view_keyboard
-        )
+                print("AUTO MAP GEOCODE RESULTS:", results[:3])
 
-        print(
-            "AUTO MAP MARKER SAVED:",
-            marker_id,
-            label,
-            latitude,
-            longitude
-        )
+                if not results:
+                    print("AUTO MAP: координати не знайдено")
+                    return
+
+                place = results[0]
+
+                latitude = float(place["lat"])
+                longitude = float(place["lon"])
+
+                if not (
+                    -90 <= latitude <= 90
+                    and -180 <= longitude <= 180
+                ):
+                    print("AUTO MAP: некоректні координати")
+                    return
+
+                label = str(
+                    place.get("formatted") or detected
+                )[:200]
+
+                # 4. ЧЕКАЄМО ДО 45 ХВИЛИН ВІД ПУБЛІКАЦІЇ
+                elapsed = loop.time() - started_at
+                remaining = max(0, 45 * 60 - elapsed)
+
+                if remaining:
+                    await asyncio.sleep(remaining)
+
+                # 5. ПЕРЕВІРЯЄМО, ЧИ ЗАПИТ ЩЕ НЕ ВИКОРИСТАНО ВРУЧНУ
+                created = datetime.utcnow()
+                marker_expires = created + timedelta(hours=12)
+
+                with sqlite3.connect(MAP_DB) as db:
+                    db.row_factory = sqlite3.Row
+
+                    pending = db.execute("""
+                        SELECT request_id
+                        FROM pending_map_requests
+                        WHERE request_id = ?
+                    """, (request_id,)).fetchone()
+
+                    if not pending:
+                        print(
+                            "AUTO MAP: запит уже використано вручну "
+                            "або він прострочений"
+                        )
+                        return
+
+                    cursor = db.execute("""
+                        INSERT INTO vacancy_markers
+                        (
+                            user_id, chat_id, message_id, text,
+                            latitude, longitude, label,
+                            created_at, expires_at,
+                            button_message_id, is_closed
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    """, (
+                        user.id,
+                        msg.chat_id,
+                        msg.message_id,
+                        message_text,
+                        latitude,
+                        longitude,
+                        label,
+                        created.isoformat(),
+                        marker_expires.isoformat(),
+                        sent.message_id
+                    ))
+
+                    marker_id = cursor.lastrowid
+
+                    db.execute("""
+                        DELETE FROM pending_map_requests
+                        WHERE request_id = ?
+                    """, (request_id,))
+
+                # 6. ЗАМІНЮЄМО КНОПКУ НА ПЕРЕГЛЯД МІТКИ
+                view_url = (
+                    "https://t.me/PartTimeJobHub_bot_bot"
+                    f"?startapp=marker_{marker_id}"
+                )
+
+                view_keyboard = InlineKeyboardMarkup([[
+                    InlineKeyboardButton(
+                        "🗺 Переглянути оголошення на карті",
+                        url=view_url
+                    )
+                ]])
+
+                await context.bot.edit_message_reply_markup(
+                    chat_id=msg.chat_id,
+                    message_id=sent.message_id,
+                    reply_markup=view_keyboard
+                )
+
+                print(
+                    "AUTO MAP MARKER SAVED:",
+                    marker_id,
+                    label,
+                    latitude,
+                    longitude
+                )
+
+            except Exception as error:
+                print("AUTO MAP ERROR:", repr(error))
+
+        asyncio.create_task(auto_add_marker())
 
     except Exception as error:
-        print("AUTO MAP ERROR:", repr(error))
+        print("ADD PIN BUTTON ERROR:", repr(error))
 
 # ================= НАТИСКАННЯ КНОПКИ =================
 
