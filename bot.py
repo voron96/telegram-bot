@@ -2628,6 +2628,99 @@ async def send_map_announcement(bot, chat_id):
             reply_markup=map_announcement_keyboard(),
             disable_notification=True
         )
+        
+# ================= ВІДНОВЛЕННЯ СЕРВЕРА КАРТИ =================
+
+map_runner = None
+map_bot = None
+background_tasks = set()
+
+
+def create_background_task(coro):
+    task = asyncio.create_task(coro)
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+    return task
+
+
+async def start_map_server():
+    init_map_db()
+    download_map_geopackage()
+    inspect_map_geopackage()
+
+    app = web.Application(
+        middlewares=[map_cors_middleware]
+    )
+
+    # Маркери вакансій
+    app.router.add_get(
+        "/api/markers",
+        get_map_markers
+    )
+    app.router.add_post(
+        "/api/markers",
+        save_map_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/markers",
+        map_options
+    )
+
+    # Пошук адрес через пошук карти
+    app.router.add_get(
+        "/api/geocode",
+        geocode_address
+    )
+
+    # Перевірка дозволу на додавання мітки
+    app.router.add_post(
+        "/api/map-request-access",
+        check_map_request_access
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/map-request-access",
+        map_options
+    )
+
+    # Адміністрування карти
+    app.router.add_post(
+        "/api/admin/unlock",
+        admin_unlock
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/unlock",
+        map_options
+    )
+
+    app.router.add_post(
+        "/api/admin/delete-marker",
+        admin_delete_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/delete-marker",
+        map_options
+    )
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+
+    port = int(os.getenv("PORT", "8080"))
+
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        port
+    )
+
+    await site.start()
+
+    print(f"MAP SERVER STARTED ON PORT {port} ✅")
+
+    return runner
 
 # ================= ЗАПУСК КАРТИ =================
 
