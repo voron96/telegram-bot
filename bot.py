@@ -2356,6 +2356,8 @@ async def find_location_in_announcement(text):
                         return []
 
                     results = data.get("results", [])
+                    
+                    print("AUTO MAP RAW RESULTS:", results)
 
                     return results if isinstance(results, list) else []
 
