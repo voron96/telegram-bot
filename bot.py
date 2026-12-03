@@ -1475,7 +1475,7 @@ async def geocode_address(request):
             "apiKey": api_key
         }
 
-        timeout = aiohttp.ClientTimeout(total=15)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
 
                 async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
