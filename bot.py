@@ -276,6 +276,7 @@ async def cleanup_expired_map_requests(app):
 
         await asyncio.sleep(30)
 
+
 # ================= АВТОМАТИЧНИЙ ПОШУК ВАКАНСІЇ =================
 
 async def auto_detect_vacancy_location(
@@ -283,190 +284,13 @@ async def auto_detect_vacancy_location(
     chat_id,
     message_id
 ):
-    try:
-        # Даємо автору 45 секунд на редагування оголошення
-        await asyncio.sleep(60)
-
-        now = datetime.utcnow().isoformat()
-
-        # Перевіряємо, чи запит ще існує,
-        # і чи не поставили мітку вручну
-        with sqlite3.connect(MAP_DB) as db:
-            db.row_factory = sqlite3.Row
-
-            pending = db.execute("""
-                SELECT *
-                FROM pending_map_requests
-                WHERE request_id = ?
-                  AND chat_id = ?
-                  AND message_id = ?
-                  AND expires_at > ?
-            """, (
-                request_id,
-                chat_id,
-                message_id,
-                now
-            )).fetchone()
-
-            if not pending:
-                print(
-                    "AUTO LOCATION: запит уже використаний або минув"
-                )
-                return
-
-            existing = db.execute("""
-                SELECT id
-                FROM vacancy_markers
-                WHERE chat_id = ?
-                  AND message_id = ?
-                  AND expires_at > ?
-                LIMIT 1
-            """, (
-                chat_id,
-                message_id,
-                now
-            )).fetchone()
-
-            if existing:
-                print(
-                    "AUTO LOCATION: мітка вже існує",
-                    existing["id"]
-                )
-                return
-
-            announcement_text = pending["text"]
-            user_id = pending["user_id"]
-            button_message_id = pending["button_message_id"]
-
-        # Не додаємо автоматично вакансію,
-        # якщо в тексті вже є ознаки закриття
-        if CLOSED_VACANCY_RE.search(announcement_text or ""):
-            print("AUTO LOCATION: вакансія закрита")
-            return
-
-        # Шукаємо координати
-        location = await find_location_in_announcement(
-            announcement_text
-        )
-
-        if not location:
-            print("AUTO LOCATION: точне місце не знайдено")
-            return
-
-        # Повторно перевіряємо запит перед записом
-        now = datetime.utcnow()
-        created = now
-        expires = now + timedelta(hours=12)
-
-        with sqlite3.connect(MAP_DB) as db:
-            db.row_factory = sqlite3.Row
-
-            pending = db.execute("""
-                SELECT *
-                FROM pending_map_requests
-                WHERE request_id = ?
-                  AND chat_id = ?
-                  AND message_id = ?
-                  AND expires_at > ?
-            """, (
-                request_id,
-                chat_id,
-                message_id,
-                now.isoformat()
-            )).fetchone()
-
-            if not pending:
-                print(
-                    "AUTO LOCATION: ручний запит уже використано"
-                )
-                return
-
-            existing = db.execute("""
-                SELECT id
-                FROM vacancy_markers
-                WHERE chat_id = ?
-                  AND message_id = ?
-                  AND expires_at > ?
-                LIMIT 1
-            """, (
-                chat_id,
-                message_id,
-                now.isoformat()
-            )).fetchone()
-
-            if existing:
-                print(
-                    "AUTO LOCATION: мітка вже створена",
-                    existing["id"]
-                )
-                return
-
-            # Записуємо автоматичну мітку
-            cursor = db.execute("""
-                INSERT INTO vacancy_markers
-                (
-                    user_id, chat_id, message_id, text,
-                    latitude, longitude, label,
-                    created_at, expires_at,
-                    button_message_id, is_closed
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-            """, (
-                user_id,
-                chat_id,
-                message_id,
-                pending["text"],
-                location["latitude"],
-                location["longitude"],
-                location["name"],
-                created.isoformat(),
-                expires.isoformat(),
-                button_message_id
-            ))
-
-            marker_id = cursor.lastrowid
-
-            db.execute("""
-                DELETE FROM pending_map_requests
-                WHERE request_id = ?
-            """, (request_id,))
-
-        # Замінюємо кнопку ручного додавання
-        # на кнопку перегляду вакансії на карті
-        if map_bot and button_message_id:
-            keyboard = InlineKeyboardMarkup([[
-                InlineKeyboardButton(
-                    "🗺 Переглянути оголошення на карті",
-                    url=(
-                        "https://t.me/PartTimeJobHub_bot_bot"
-                        f"?startapp=marker_{marker_id}"
-                    )
-                )
-            ]])
-
-            try:
-                await map_bot.edit_message_reply_markup(
-                    chat_id=chat_id,
-                    message_id=button_message_id,
-                    reply_markup=keyboard
-                )
-            except Exception as error:
-                print("AUTO MAP BUTTON ERROR:", error)
-
-        print(
-            f"AUTO LOCATION SAVED: {marker_id} | "
-            f"{location['name']} | "
-            f"{location['latitude']}, {location['longitude']}"
-        )
-
-    except asyncio.CancelledError:
-        raise
-
-    except Exception as error:
-        print(
-            "AUTO LOCATION ERROR:",
-            repr(error)
-        )
+    # Старий незалежний пошук координат вимкнено.
+    # Адресу має шукати сама карта через поле «Знайти».
+    print(
+        "AUTO LOCATION: старий пошук вимкнено; "
+        "очікуємо обробку через Mini App"
+    )
+    return
 
 # ================= КНОПКА ДОДАВАННЯ МІТКИ =================
 
