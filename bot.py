@@ -2148,195 +2148,46 @@ async def find_location_in_announcement(text):
     print("AUTO LOCATION CANDIDATES:", candidates)
 
     # --------------------------------------------------
-    # 10. ПОШУК ЧЕРЕЗ API КАРТИ
+    # 10. ПІДГОТОВКА АДРЕСИ ДЛЯ ПОШУКУ НА КАРТІ
     # --------------------------------------------------
 
-    port = int(os.getenv("PORT", "8080"))
-    api_url = f"http://127.0.0.1:{port}/api/geocode"
+    for candidate in candidates:
+        kind = candidate["kind"]
+        place = candidate["name"]
+        house = candidate.get("house")
 
-    timeout = aiohttp.ClientTimeout(total=18)
+        if kind == "address":
+            query = f"{place} {house}, Київ"
 
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+        elif kind == "street":
+            query = f"{place}, Київ"
 
-        async def search_map(query):
-            try:
-                async with session.get(
-                    api_url,
-                    params={"text": query}
-                ) as response:
+        elif kind == "metro":
+            query = f"метро {place}, Київ"
 
-                    if response.status != 200:
-                        print(
-                            "AUTO MAP SEARCH HTTP ERROR:",
-                            response.status
-                        )
-                        return []
+        elif kind == "poi":
+            query = f"{place}, Київ"
 
-                    data = await response.json(
-                        content_type=None
-                    )
+        elif kind == "locality":
+            query = f"{place}, Київська область"
 
-                    if not isinstance(data, dict):
-                        return []
+        else:
+            query = f"{place}, Київ"
 
-                    results = data.get("results", [])
-                    
-                    print("AUTO MAP RAW RESULTS:", results)
+        query = query.strip()
 
-                    return results if isinstance(results, list) else []
+        if not query:
+            continue
 
-            except Exception as error:
-                print("AUTO MAP SEARCH ERROR:", repr(error))
-                return []
+        print(
+            "AUTO LOCATION: адресу підготовлено для пошуку на карті:",
+            query
+        )
 
-        # --------------------------------------------------
-        # 11. ПЕРЕВІРКА РЕЗУЛЬТАТІВ
-        # --------------------------------------------------
+        return query
 
-        for candidate in candidates:
-            kind = candidate["kind"]
-            place = candidate["name"]
-            house = candidate.get("house")
-
-            if kind == "address":
-                query = f"{place} {house}, Київ"
-
-            elif kind == "street":
-                query = f"{place}, Київ"
-
-            elif kind == "metro":
-                query = f"метро {place}, Київ"
-
-            elif kind == "poi":
-                query = f"{place}, Київ"
-
-            elif kind == "locality":
-                query = f"{place}, Київська область"
-
-            else:
-                query = f"{place}, Київ"
-
-            print("AUTO MAP SEARCH QUERY:", kind, query)
-
-            results = await search_map(query)
-
-            selected = None
-
-            wanted = norm(place)
-            wanted_house = norm(house or "")
-
-            for item in results:
-                if not isinstance(item, dict):
-                    continue
-
-                try:
-                    lat = float(item.get("lat"))
-                    lon = float(item.get("lon"))
-                except (TypeError, ValueError):
-                    continue
-
-                if not inside(lat, lon):
-                    continue
-
-                found_street = norm(item.get("street", ""))
-                found_house = norm(item.get("housenumber", ""))
-                found_name = norm(item.get("name", ""))
-                found_city = norm(item.get("city", ""))
-                found_label = norm(item.get("formatted", ""))
-
-                # Точний збіг вулиці та номера будинку.
-                if kind == "address":
-                    if found_street != wanted:
-                        continue
-
-                    if found_house != wanted_house:
-                        continue
-
-                # Точна назва вулиці.
-                elif kind == "street":
-                    if found_street != wanted:
-                        continue
-
-                # Метро.
-                elif kind == "metro":
-                    if (
-                        wanted not in found_name
-                        and wanted not in found_label
-                    ):
-                        continue
-
-                # Торговельні центри.
-                elif kind == "poi":
-                    poi_name = re.sub(
-                        r"^(трц|тц|бц|торговий центр|"
-                        r"торговельний центр|торговий комплекс)\s+",
-                        "",
-                        wanted
-                    )
-
-                    if (
-                        poi_name not in found_name
-                        and poi_name not in found_label
-                    ):
-                        continue
-
-                # Населені пункти.
-                elif kind == "locality":
-                    if (
-                        wanted != found_name
-                        and wanted != found_city
-                    ):
-                        continue
-
-                # Окремі назви: точний збіг назви об'єкта,
-                # вулиці або населеного пункту.
-                elif kind == "place":
-                    if (
-                        wanted != found_name
-                        and wanted != found_street
-                        and wanted != found_city
-                    ):
-                        continue
-
-                selected = item
-                break
-
-            if not selected:
-                print(
-                    "AUTO MAP SEARCH: точного збігу немає",
-                    query
-                )
-                continue
-
-            try:
-                lat = float(selected["lat"])
-                lon = float(selected["lon"])
-            except (TypeError, ValueError, KeyError):
-                continue
-
-            label = (
-                selected.get("formatted")
-                or selected.get("name")
-                or selected.get("street")
-                or place
-            )
-
-            print(
-                "AUTO LOCATION CONFIRMED:",
-                label,
-                lat,
-                lon
-            )
-
-            return {
-                "name": label,
-                "latitude": lat,
-                "longitude": lon
-            }
-
-    print("AUTO LOCATION: точне місце не підтверджено")
+    print("AUTO LOCATION: адресу для пошуку не знайдено")
     return None
-
 
 # ================= ЗУПИНКА БОТА =================
 
