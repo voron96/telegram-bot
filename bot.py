@@ -1866,6 +1866,7 @@ async def find_location_in_announcement(text):
         for line in original.splitlines()
     ]
     lines = [line for line in lines if line]
+    print("LOCATION INPUT LINES:", repr(lines))
 
     def norm(value):
         value = unicodedata.normalize("NFKC", str(value or "").lower())
