@@ -1467,7 +1467,7 @@ async def geocode_address(request):
 
         print("GEOAPIFY QUERY:", geoapify_query)
 
-        params = {
+                params = {
             "text": geoapify_query,
             "format": "json",
             "limit": 10,
@@ -1475,9 +1475,9 @@ async def geocode_address(request):
             "apiKey": api_key
         }
 
-                async with aiohttp.ClientSession(timeout=timeout) as session:
+        timeout = aiohttp.ClientTimeout(total=15)
 
-                async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 "https://api.geoapify.com/v1/geocode/search",
                 params=params
