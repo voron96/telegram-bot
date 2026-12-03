@@ -1467,7 +1467,7 @@ async def geocode_address(request):
 
         print("GEOAPIFY QUERY:", geoapify_query)
 
-                params = {
+        params = {
             "text": geoapify_query,
             "format": "json",
             "limit": 10,
