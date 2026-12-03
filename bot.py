@@ -320,6 +320,13 @@ async def add_pin_button(update, context):
         msg.text or msg.caption or "[Повідомлення без тексту]"
     )
 
+    print("ADD PIN SOURCE:", {
+        "message_id": msg.message_id,
+        "text": repr(msg.text),
+        "caption": repr(msg.caption),
+        "saved_text": repr(message_text)
+    })
+
     try:
         app_url = (
             f"https://t.me/PartTimeJobHub_bot_bot"
@@ -368,6 +375,7 @@ async def add_pin_button(update, context):
 
     except Exception as error:
         print("MAP BUTTON ERROR:", error)
+
 
 # ================= НАТИСКАННЯ КНОПКИ =================
 
