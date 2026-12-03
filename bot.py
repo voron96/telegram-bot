@@ -1445,33 +1445,52 @@ async def geocode_address(request):
 
             return results
 
+        
         # ==========================================
         # СПОЧАТКУ ШУКАЄМО ЛОКАЛЬНО
         # ==========================================
 
-        try:
-            local_results = await asyncio.to_thread(
-                search_local_database,
+        # Якщо в запиті вказана область,
+        # це пошук населеного пункту, а не вулиці.
+        is_locality_query = bool(
+            re.search(
+                r"\b(область|обл\.?)\b",
+                query,
+                re.IGNORECASE
+            )
+        )
+
+        if is_locality_query:
+            print(
+                "LOCAL SEARCH: пропускаємо пошук вулиць "
+                "для населеного пункту:",
                 query
             )
 
-            if local_results:
-                print(
-                    "LOCAL ADDRESS SEARCH FOUND:",
-                    len(local_results)
+        else:
+            try:
+                local_results = await asyncio.to_thread(
+                    search_local_database,
+                    query
                 )
 
-                return web.json_response({
-                    "results": local_results
-                })
+                if local_results:
+                    print(
+                        "LOCAL ADDRESS SEARCH FOUND:",
+                        len(local_results)
+                    )
 
-            print("LOCAL ADDRESS SEARCH: NO RESULTS")
+                    return web.json_response({
+                        "results": local_results
+                    })
 
-        except Exception as error:
-            print(
-                "LOCAL ADDRESS SEARCH ERROR:",
-                repr(error)
-            )
+                print("LOCAL ADDRESS SEARCH: NO RESULTS")
+
+            except Exception as error:
+                print(
+                    "LOCAL ADDRESS SEARCH ERROR:",
+                    repr(error)
+                )
         
         # ==========================================
         # ЯКЩО НЕ ЗНАЙШЛИ — GEOAPIFY
