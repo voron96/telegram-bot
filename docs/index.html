@@ -2408,7 +2408,6 @@ async function initializeTelegramMode() {
 
   const params = new URLSearchParams(window.location.search);
 
-  // Отримуємо параметр запуску з усіх можливих джерел Telegram
   let startParam = '';
 
   if (tg.initDataUnsafe && tg.initDataUnsafe.start_param) {
@@ -2493,9 +2492,23 @@ async function initializeTelegramMode() {
       setMode('vacancy');
       searchPanel.style.display = 'block';
 
-      setStatus(
-        '✅ Доступ дозволено. Можна встановити позначку вакансії.'
-      );
+      if (
+        typeof result.search_address === 'string' &&
+        result.search_address.trim()
+      ) {
+        addressInput.value = result.search_address.trim();
+
+        setStatus(
+          '📍 Знайдено адресу в оголошенні. Шукаємо її на карті...'
+        );
+
+        searchButton.click();
+      } else {
+        setStatus(
+          '✅ Доступ дозволено. Адресу в оголошенні не розпізнано. Введіть її в пошук карти.'
+        );
+      }
+
     } else {
       setMode('view');
 
@@ -2514,7 +2527,7 @@ async function initializeTelegramMode() {
     );
   }
 }
-  
+
 // ЗАПУСК ПЕРЕВІРКИ ПРАВ ДОСТУПУ
 initializeTelegramMode();
   
