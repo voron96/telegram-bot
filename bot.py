@@ -2007,8 +2007,6 @@ async def daily_scheduler(app):
         await send_daily_message(app.bot)
 
 
-
-
 # ================= ПОШУК МІСЦЯ В ОГОЛОШЕННІ =================
 
 async def find_location_in_announcement(text):
@@ -2021,11 +2019,22 @@ async def find_location_in_announcement(text):
     if not text:
         return None
 
-    clean = html.unescape(str(text))
-    clean = re.sub(r"<[^>]+>", " ", clean)
-    clean = re.sub(r"https?://\S+", " ", clean)
-    clean = clean.replace("’", "'").replace("`", "'")
-    clean = re.sub(r"\s+", " ", clean).strip()
+    # --------------------------------------------------
+    # 1. ОЧИЩЕННЯ ТЕКСТУ
+    # --------------------------------------------------
+
+    original = html.unescape(str(text))
+    original = re.sub(r"<[^>]+>", " ", original)
+    original = re.sub(r"https?://\S+", " ", original)
+    original = original.replace("’", "'").replace("`", "'")
+
+    lines = [
+        re.sub(r"\s+", " ", line).strip(" ,.;:-")
+        for line in original.splitlines()
+        if line.strip()
+    ]
+
+    clean = " ".join(lines)
 
     def norm(value):
         value = unicodedata.normalize(
@@ -2074,6 +2083,7 @@ async def find_location_in_announcement(text):
                 norm(item["name"]),
                 norm(item.get("house") or "")
             )
+
             if old_key == key:
                 return
 
@@ -2084,7 +2094,7 @@ async def find_location_in_announcement(text):
         })
 
     # --------------------------------------------------
-    # 1. ВУЛИЦЯ + НОМЕР БУДИНКУ
+    # 2. ВУЛИЦЯ З НОМЕРОМ
     # --------------------------------------------------
 
     address_re = re.compile(
@@ -2104,7 +2114,7 @@ async def find_location_in_announcement(text):
         add("address", match.group(1), match.group(2))
 
     # --------------------------------------------------
-    # 2. ВУЛИЦЯ БЕЗ НОМЕРА
+    # 3. ВУЛИЦЯ БЕЗ НОМЕРА
     # --------------------------------------------------
 
     street_re = re.compile(
@@ -2120,43 +2130,30 @@ async def find_location_in_announcement(text):
     for match in street_re.finditer(clean):
         name = match.group(1).strip()
 
-        if re.search(
-            r"\s+\d+[А-ЯІЇЄҐа-яіїєґA-Za-z]?$",
-            name
-        ):
-            continue
-
-        add("street", name)
+        if not re.search(r"\d", name):
+            add("street", name)
 
     # --------------------------------------------------
-    # 3. АДРЕСА БЕЗ СЛОВА «ВУЛИЦЯ»
-    #    Наприклад: окремий рядок «Зоологічна 3»
+    # 4. АДРЕСА БЕЗ СЛОВА «ВУЛИЦЯ»
     # --------------------------------------------------
 
-    lines = [
-        line.strip(" ,.;:-")
-        for line in str(text).splitlines()
-        if line.strip()
-    ]
+    bare_address_re = re.compile(
+        r"^((?:" + word + r"\s+){0,3}" + word + r")"
+        r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
+        r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)$",
+        re.IGNORECASE
+    )
 
     for line in lines:
-        line = html.unescape(line)
-        line = re.sub(r"<[^>]+>", " ", line)
-        line = re.sub(r"https?://\S+", " ", line)
-        line = line.strip(" ,.;:-")
-
-        match = re.fullmatch(
-            r"((?:" + word + r"\s+){0,3}" + word + r")"
-            r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-            r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)",
-            line,
-            re.IGNORECASE
-        )
+        match = bare_address_re.fullmatch(line)
 
         if match:
             add("address", match.group(1), match.group(2))
 
-    # Адреса після явного слова «адреса»
+    # --------------------------------------------------
+    # 5. АДРЕСА ПІСЛЯ СЛОВА «АДРЕСА» АБО «ЛОКАЦІЯ»
+    # --------------------------------------------------
+
     address_context = re.compile(
         r"(?:адреса|локація|знаходиться|розташовано)"
         r"\s*[:\-]\s*"
@@ -2170,7 +2167,7 @@ async def find_location_in_announcement(text):
         add("address", match.group(1), match.group(2))
 
     # --------------------------------------------------
-    # 4. МЕТРО
+    # 6. МЕТРО
     # --------------------------------------------------
 
     metro_re = re.compile(
@@ -2183,7 +2180,7 @@ async def find_location_in_announcement(text):
         add("metro", match.group(1))
 
     # --------------------------------------------------
-    # 5. ТРЦ / ТЦ / БЦ
+    # 7. ТРЦ / ТЦ / БЦ
     # --------------------------------------------------
 
     poi_re = re.compile(
@@ -2200,9 +2197,7 @@ async def find_location_in_announcement(text):
         )
 
     # --------------------------------------------------
-    # 6. НАСЕЛЕНІ ПУНКТИ
-    #    Тільки після явного слова «село», «смт», «місто».
-    #    Не використовуємо звичайні прийменники «у», «на», «біля».
+    # 8. НАСЕЛЕНІ ПУНКТИ
     # --------------------------------------------------
 
     locality_re = re.compile(
@@ -2214,13 +2209,91 @@ async def find_location_in_announcement(text):
     for match in locality_re.finditer(clean):
         add("locality", match.group(2))
 
-    if not candidates:
-        print(
-            "AUTO LOCATION: адресу або орієнтир не розпізнано"
+    # --------------------------------------------------
+    # 9. ОКРЕМІ НАЗВИ ТА НАЗВИ В ТЕСТОВОМУ ПОВІДОМЛЕННІ
+    # --------------------------------------------------
+
+    ignored_lines = {
+        "штукатурка", "штукатури", "робота",
+        "працівники", "працівник", "оплата",
+        "зарплата", "виплата", "потрібні",
+        "шукаємо", "шукаю", "терміново",
+        "перевірка", "зчитування", "карти",
+        "не звертайте уваги"
+    }
+
+    # Видаляємо тестову вступну фразу, якщо вона є.
+    location_text = re.sub(
+        r"не\s+звертайте\s+уваги",
+        "",
+        clean,
+        flags=re.IGNORECASE
+    ).strip(" ,.;:-")
+
+    # Для тестового формату беремо першу частину до коми.
+    first_part = location_text.split(",", 1)[0].strip()
+
+    # Адреса на кшталт «Освіти 15» усередині повідомлення.
+    embedded_address = re.fullmatch(
+        r"((?:" + word + r"\s+){0,3}" + word + r")"
+        r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
+        r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)",
+        first_part,
+        re.IGNORECASE
+    )
+
+    if embedded_address:
+        add(
+            "address",
+            embedded_address.group(1),
+            embedded_address.group(2)
         )
+
+    else:
+        # Окрема назва, наприклад «Лісова» або «Видубичі».
+        if (
+            re.fullmatch(
+                r"(?:" + word + r"\s*){1,3}",
+                first_part,
+                re.IGNORECASE
+            )
+            and len(norm(first_part)) >= 3
+            and norm(first_part) not in ignored_lines
+            and not re.search(r"\d", first_part)
+        ):
+            add("place", first_part)
+
+    # Також приймаємо окремі рядки з назвою місця.
+    for line in lines:
+        line_norm = norm(line)
+
+        if not line_norm or line_norm in ignored_lines:
+            continue
+
+        if any(
+            item["kind"] == "address"
+            and norm(item["name"]) == line_norm
+            for item in candidates
+        ):
+            continue
+
+        if (
+            re.fullmatch(
+                r"(?:" + word + r"\s*){1,3}",
+                line,
+                re.IGNORECASE
+            )
+            and len(line_norm) >= 3
+            and line_norm not in ignored_lines
+            and not re.search(r"\d", line)
+        ):
+            add("place", line)
+
+    if not candidates:
+        print("AUTO LOCATION: адресу або орієнтир не розпізнано")
         return None
 
-    # Якщо є адреса з номером, не шукаємо цю саму вулицю окремо.
+    # Не шукаємо ту саму вулицю окремо, якщо є адреса з номером.
     address_streets = {
         norm(item["name"])
         for item in candidates
@@ -2240,15 +2313,18 @@ async def find_location_in_announcement(text):
         "metro": 1,
         "poi": 2,
         "street": 3,
-        "locality": 4
+        "locality": 4,
+        "place": 5
     }
 
     candidates.sort(
         key=lambda item: priority[item["kind"]]
     )
 
+    print("AUTO LOCATION CANDIDATES:", candidates)
+
     # --------------------------------------------------
-    # 7. ПОШУК ТІЛЬКИ ЧЕРЕЗ API КАРТИ
+    # 10. ПОШУК ЧЕРЕЗ API КАРТИ
     # --------------------------------------------------
 
     port = int(os.getenv("PORT", "8080"))
@@ -2281,20 +2357,14 @@ async def find_location_in_announcement(text):
 
                     results = data.get("results", [])
 
-                    if not isinstance(results, list):
-                        return []
-
-                    return results
+                    return results if isinstance(results, list) else []
 
             except Exception as error:
-                print(
-                    "AUTO MAP SEARCH ERROR:",
-                    repr(error)
-                )
+                print("AUTO MAP SEARCH ERROR:", repr(error))
                 return []
 
         # --------------------------------------------------
-        # 8. ПЕРЕВІРКА РЕЗУЛЬТАТІВ КАРТИ
+        # 11. ПЕРЕВІРКА РЕЗУЛЬТАТІВ
         # --------------------------------------------------
 
         for candidate in candidates:
@@ -2314,20 +2384,19 @@ async def find_location_in_announcement(text):
             elif kind == "poi":
                 query = f"{place}, Київ"
 
-            else:
+            elif kind == "locality":
                 query = f"{place}, Київська область"
 
-            print(
-                "AUTO MAP SEARCH QUERY:",
-                kind,
-                query
-            )
+            else:
+                query = f"{place}, Київ"
+
+            print("AUTO MAP SEARCH QUERY:", kind, query)
 
             results = await search_map(query)
 
             selected = None
 
-            wanted_street = norm(place)
+            wanted = norm(place)
             wanted_house = norm(house or "")
 
             for item in results:
@@ -2345,59 +2414,61 @@ async def find_location_in_announcement(text):
 
                 found_street = norm(item.get("street", ""))
                 found_house = norm(item.get("housenumber", ""))
+                found_name = norm(item.get("name", ""))
+                found_city = norm(item.get("city", ""))
+                found_label = norm(item.get("formatted", ""))
 
-                # Точна адреса: тільки та сама вулиця і номер.
+                # Точний збіг вулиці та номера будинку.
                 if kind == "address":
-                    if found_street != wanted_street:
+                    if found_street != wanted:
                         continue
 
                     if found_house != wanted_house:
                         continue
 
-                # Вулиця без номера.
+                # Точна назва вулиці.
                 elif kind == "street":
-                    if found_street != wanted_street:
+                    if found_street != wanted:
                         continue
 
                 # Метро.
                 elif kind == "metro":
-                    name = norm(item.get("name", ""))
-                    label = norm(item.get("formatted", ""))
-
                     if (
-                        wanted_street not in name
-                        and wanted_street not in label
+                        wanted not in found_name
+                        and wanted not in found_label
                     ):
                         continue
 
-                # ТРЦ / ТЦ / БЦ.
+                # Торговельні центри.
                 elif kind == "poi":
-                    name = norm(item.get("name", ""))
-                    label = norm(item.get("formatted", ""))
-
                     poi_name = re.sub(
                         r"^(трц|тц|бц|торговий центр|"
                         r"торговельний центр|торговий комплекс)\s+",
                         "",
-                        wanted_street
+                        wanted
                     )
 
                     if (
-                        poi_name not in name
-                        and poi_name not in label
+                        poi_name not in found_name
+                        and poi_name not in found_label
                     ):
                         continue
 
-                # Населений пункт.
+                # Населені пункти.
                 elif kind == "locality":
-                    name = norm(item.get("name", ""))
-                    city = norm(item.get("city", ""))
-                    label = norm(item.get("formatted", ""))
-
                     if (
-                        wanted_street not in name
-                        and wanted_street != city
-                        and wanted_street not in label
+                        wanted != found_name
+                        and wanted != found_city
+                    ):
+                        continue
+
+                # Окремі назви: точний збіг назви об'єкта,
+                # вулиці або населеного пункту.
+                elif kind == "place":
+                    if (
+                        wanted != found_name
+                        and wanted != found_street
+                        and wanted != found_city
                     ):
                         continue
 
@@ -2437,84 +2508,9 @@ async def find_location_in_announcement(text):
                 "longitude": lon
             }
 
-    print(
-        "AUTO LOCATION: точне місце не підтверджено"
-    )
-
+    print("AUTO LOCATION: точне місце не підтверджено")
     return None
 
-# ================= ЗМІННІ КАРТИ =================
-
-map_runner = None
-map_bot = None
-
-background_tasks = set()
-
-
-def create_background_task(coro):
-    task = asyncio.create_task(coro)
-    background_tasks.add(task)
-    task.add_done_callback(background_tasks.discard)
-    return task
-
-# ================= ЗАПУСК API-СЕРВЕРА =================
-
-async def start_map_server():
-    init_map_db()
-    download_map_geopackage()
-    inspect_map_geopackage()
-
-    app = web.Application(
-        middlewares=[map_cors_middleware]
-    )
-
-    # Спільна карта
-    app.router.add_get("/api/markers", get_map_markers)
-    app.router.add_post("/api/markers", save_map_marker)
-    app.router.add_options("/api/markers", map_options)
-
-    # Пошук адрес
-    app.router.add_get("/api/geocode", geocode_address)
-
-    # Перевірка прав на додавання мітки
-    app.router.add_post(
-        "/api/map-request-access",
-        check_map_request_access
-    )
-    app.router.add_options(
-        "/api/map-request-access",
-        map_options
-    )
-
-    # Адміністрування карти
-    app.router.add_post("/api/admin/unlock", admin_unlock)
-    app.router.add_options("/api/admin/unlock", map_options)
-
-    app.router.add_post(
-        "/api/admin/delete-marker",
-        admin_delete_marker
-    )
-    app.router.add_options(
-        "/api/admin/delete-marker",
-        map_options
-    )
-
-    runner = web.AppRunner(app)
-    await runner.setup()
-
-    port = int(os.getenv("PORT", "8080"))
-
-    site = web.TCPSite(
-        runner,
-        "0.0.0.0",
-        port
-    )
-
-    await site.start()
-
-    print(f"MAP SERVER STARTED ON PORT {port} ✅")
-
-    return runner
 
 # ================= ЗУПИНКА БОТА =================
 
@@ -2540,12 +2536,15 @@ async def post_shutdown(app):
 
     print("MAP SERVER STOPPED ✅")
 
+
 # ================= АВТОМАТИЧНЕ ПРИБИРАННЯ ПОВІДОМЛЕНЬ БОТА ЧЕРЕЗ 3 ГОДИНИ =================
 
 async def expire_vacancy_buttons(app):
     while True:
         try:
-            cutoff = (datetime.utcnow() - timedelta(hours=3)).isoformat()
+            cutoff = (
+                datetime.utcnow() - timedelta(hours=3)
+            ).isoformat()
 
             with sqlite3.connect(MAP_DB) as db:
                 rows = db.execute("""
@@ -2563,7 +2562,10 @@ async def expire_vacancy_buttons(app):
                     )
                 except Exception as error:
                     if "message to delete not found" not in str(error).lower():
-                        print("EXPIRED VACANCY MESSAGE DELETE ERROR:", error)
+                        print(
+                            "EXPIRED VACANCY MESSAGE DELETE ERROR:",
+                            error
+                        )
 
                 with sqlite3.connect(MAP_DB) as db:
                     db.execute("""
@@ -2576,7 +2578,8 @@ async def expire_vacancy_buttons(app):
             print("VACANCY MESSAGE CLEANUP ERROR:", error)
 
         await asyncio.sleep(60)
-        
+
+
 async def post_init(app):
     global map_runner, map_bot
 
@@ -2589,6 +2592,7 @@ async def post_init(app):
     create_background_task(daily_scheduler(app))
     create_background_task(expire_vacancy_buttons(app))
     create_background_task(cleanup_expired_map_requests(app))
+
 
 # ================= ОГОЛОШЕННЯ КАРТИ =================
 
