@@ -1850,48 +1850,28 @@ async def daily_scheduler(app):
 
 async def find_location_in_announcement(text):
     import re
-    import os
     import html
-    import aiohttp
     import unicodedata
 
     if not text:
         return None
 
-    # --------------------------------------------------
-    # 1. ОЧИЩЕННЯ ТЕКСТУ
-    # --------------------------------------------------
-
     original = html.unescape(str(text))
     original = re.sub(r"<[^>]+>", " ", original)
     original = re.sub(r"https?://\S+", " ", original)
     original = original.replace("’", "'").replace("`", "'")
-
-    lines = [
-        re.sub(r"\s+", " ", line).strip(" ,.;:-")
-        for line in original.splitlines()
-        if line.strip()
-    ]
-
-    clean = " ".join(lines)
+    original = re.sub(r"\s+", " ", original).strip()
 
     def norm(value):
-        value = unicodedata.normalize(
-            "NFKC", str(value or "").lower()
-        )
+        value = unicodedata.normalize("NFKC", str(value or "").lower())
         value = value.replace("ё", "е")
         value = re.sub(r"[’'`]", "", value)
         value = re.sub(r"[‐‑‒–—-]", " ", value)
         value = re.sub(r"[^a-zа-яіїєґ0-9\s]", " ", value)
         return re.sub(r"\s+", " ", value).strip()
 
-    def inside(lat, lon):
-        return (
-            49.15 <= lat <= 51.85
-            and 29.15 <= lon <= 32.25
-        )
-
     word = r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+"
+    number = r"\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?"
 
     street_prefix = (
         r"(?:вул(?:иця)?\.?|ул(?:ица)?\.?|"
@@ -1904,26 +1884,21 @@ async def find_location_in_announcement(text):
     candidates = []
 
     def add(kind, name, house=None):
-        name = re.sub(
-            r"\s+", " ", str(name or "")
-        ).strip(" ,.;:-")
-
+        name = re.sub(r"\s+", " ", str(name or "")).strip(" ,.;:-")
         if not name:
             return
 
         key = (kind, norm(name), norm(house or ""))
-
         if not key[1]:
             return
 
         for item in candidates:
-            old_key = (
+            old = (
                 item["kind"],
                 norm(item["name"]),
                 norm(item.get("house") or "")
             )
-
-            if old_key == key:
+            if old == key:
                 return
 
         candidates.append({
@@ -1932,96 +1907,54 @@ async def find_location_in_announcement(text):
             "house": house
         })
 
-    # --------------------------------------------------
-    # 2. ВУЛИЦЯ З НОМЕРОМ
-    # --------------------------------------------------
-
+    # 1. Вулиця з номером — тільки з явним маркером вулиці
     address_re = re.compile(
         street_prefix
         + r"\s+("
-        + word
-        + r"(?:\s+"
-        + word
-        + r"){0,3}?)"
-        + r"\s*,?\s*(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-        + r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)"
-        + r"(?![\d/])",
+        + word + r"(?:\s+" + word + r"){0,3}?)"
+        + r"\s*,?\s*(" + number + r")(?![\d/])",
         re.IGNORECASE
     )
 
-    for match in address_re.finditer(clean):
+    for match in address_re.finditer(original):
         add("address", match.group(1), match.group(2))
 
-    # --------------------------------------------------
-    # 3. ВУЛИЦЯ БЕЗ НОМЕРА
-    # --------------------------------------------------
-
+    # 2. Вулиця без номера — тільки з явним маркером
     street_re = re.compile(
         street_prefix
         + r"\s+("
-        + word
-        + r"(?:\s+"
-        + word
-        + r"){0,3})",
+        + word + r"(?:\s+" + word + r"){0,3})",
         re.IGNORECASE
     )
 
-    for match in street_re.finditer(clean):
+    for match in street_re.finditer(original):
         name = match.group(1).strip()
-
         if not re.search(r"\d", name):
             add("street", name)
 
-    # --------------------------------------------------
-    # 4. АДРЕСА БЕЗ СЛОВА «ВУЛИЦЯ»
-    # --------------------------------------------------
-
-    bare_address_re = re.compile(
-        r"^((?:" + word + r"\s+){0,3}" + word + r")"
-        r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-        r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)$",
-        re.IGNORECASE
-    )
-
-    for line in lines:
-        match = bare_address_re.fullmatch(line)
-
-        if match:
-            add("address", match.group(1), match.group(2))
-
-    # --------------------------------------------------
-    # 5. АДРЕСА ПІСЛЯ СЛОВА «АДРЕСА» АБО «ЛОКАЦІЯ»
-    # --------------------------------------------------
-
-    address_context = re.compile(
+    # 3. Адреса після чіткого слова-контексту
+    context_re = re.compile(
         r"(?:адреса|локація|знаходиться|розташовано)"
         r"\s*[:\-]\s*"
-        r"((?:" + word + r"\s+){0,3}" + word + r")"
-        r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-        r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)",
+        r"(" + word + r"(?:\s+" + word + r"){0,3}?)"
+        r"\s+(" + number + r")(?![\d/])",
         re.IGNORECASE
     )
 
-    for match in address_context.finditer(clean):
+    for match in context_re.finditer(original):
         add("address", match.group(1), match.group(2))
 
-    # --------------------------------------------------
-    # 6. МЕТРО
-    # --------------------------------------------------
-
+    # 4. Метро
     metro_re = re.compile(
         r"(?:метро|станц(?:ія|ії)\s+метро|ст\.?\s*м\.?)\s+"
         r"(" + word + r"(?:\s+" + word + r"){0,2})",
         re.IGNORECASE
     )
 
-    for match in metro_re.finditer(clean):
+    for match in metro_re.finditer(original):
         add("metro", match.group(1))
 
-    # --------------------------------------------------
-    # 7. ТРЦ / ТЦ / БЦ
-    # --------------------------------------------------
-
+    # 5. Торгові та бізнес-центри
     poi_re = re.compile(
         r"\b(ТРЦ|ТЦ|БЦ|торгов(?:ий|ельний)\s+центр|"
         r"торгов(?:ий|ельний)\s+комплекс)\s*[«\"']?"
@@ -2029,111 +1962,25 @@ async def find_location_in_announcement(text):
         re.IGNORECASE
     )
 
-    for match in poi_re.finditer(clean):
-        add(
-            "poi",
-            (match.group(1) + " " + match.group(2)).strip()
-        )
+    for match in poi_re.finditer(original):
+        add("poi", match.group(1) + " " + match.group(2))
 
-    # --------------------------------------------------
-    # 8. НАСЕЛЕНІ ПУНКТИ
-    # --------------------------------------------------
-
+    # 6. Населені пункти
     locality_re = re.compile(
         r"\b(село|смт|місто)\s+"
         r"(" + word + r"(?:\s+" + word + r"){0,2})",
         re.IGNORECASE
     )
 
-    for match in locality_re.finditer(clean):
+    for match in locality_re.finditer(original):
         add("locality", match.group(2))
 
-    # --------------------------------------------------
-    # 9. ОКРЕМІ НАЗВИ ТА НАЗВИ В ТЕСТОВОМУ ПОВІДОМЛЕННІ
-    # --------------------------------------------------
-
-    ignored_lines = {
-        "штукатурка", "штукатури", "робота",
-        "працівники", "працівник", "оплата",
-        "зарплата", "виплата", "потрібні",
-        "шукаємо", "шукаю", "терміново",
-        "перевірка", "зчитування", "карти",
-        "не звертайте уваги"
-    }
-
-    # Видаляємо тестову вступну фразу, якщо вона є.
-    location_text = re.sub(
-        r"не\s+звертайте\s+уваги",
-        "",
-        clean,
-        flags=re.IGNORECASE
-    ).strip(" ,.;:-")
-
-    # Для тестового формату беремо першу частину до коми.
-    first_part = location_text.split(",", 1)[0].strip()
-
-    # Адреса на кшталт «Освіти 15» усередині повідомлення.
-    embedded_address = re.fullmatch(
-        r"((?:" + word + r"\s+){0,3}" + word + r")"
-        r"\s+(\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?"
-        r"(?:[-/]\d{1,4}[А-ЯІЇЄҐа-яіїєґA-Za-z]?)?)",
-        first_part,
-        re.IGNORECASE
-    )
-
-    if embedded_address:
-        add(
-            "address",
-            embedded_address.group(1),
-            embedded_address.group(2)
-        )
-
-    else:
-        # Окрема назва, наприклад «Лісова» або «Видубичі».
-        if (
-            re.fullmatch(
-                r"(?:" + word + r"\s*){1,3}",
-                first_part,
-                re.IGNORECASE
-            )
-            and len(norm(first_part)) >= 3
-            and norm(first_part) not in ignored_lines
-            and not re.search(r"\d", first_part)
-        ):
-            add("place", first_part)
-
-    # Також приймаємо окремі рядки з назвою місця.
-    for line in lines:
-        line_norm = norm(line)
-
-        if not line_norm or line_norm in ignored_lines:
-            continue
-
-        if any(
-            item["kind"] == "address"
-            and norm(item["name"]) == line_norm
-            for item in candidates
-        ):
-            continue
-
-        if (
-            re.fullmatch(
-                r"(?:" + word + r"\s*){1,3}",
-                line,
-                re.IGNORECASE
-            )
-            and len(line_norm) >= 3
-            and line_norm not in ignored_lines
-            and not re.search(r"\d", line)
-        ):
-            add("place", line)
-
     if not candidates:
-        print("AUTO LOCATION: адресу або орієнтир не розпізнано")
+        print("AUTO LOCATION: чітку адресу або орієнтир не розпізнано")
         return None
 
-    # Не шукаємо ту саму вулицю окремо, якщо є адреса з номером.
-    address_streets = {
+    # Якщо є адреса з номером, не використовуємо окрему назву тієї ж вулиці
+    address_names = {
         norm(item["name"])
         for item in candidates
         if item["kind"] == "address"
@@ -2143,7 +1990,7 @@ async def find_location_in_announcement(text):
         item for item in candidates
         if not (
             item["kind"] == "street"
-            and norm(item["name"]) in address_streets
+            and norm(item["name"]) in address_names
         )
     ]
 
@@ -2152,57 +1999,31 @@ async def find_location_in_announcement(text):
         "metro": 1,
         "poi": 2,
         "street": 3,
-        "locality": 4,
-        "place": 5
+        "locality": 4
     }
 
-    candidates.sort(
-        key=lambda item: priority[item["kind"]]
-    )
+    candidates.sort(key=lambda item: priority[item["kind"]])
 
     print("AUTO LOCATION CANDIDATES:", candidates)
 
-    # --------------------------------------------------
-    # 10. ПІДГОТОВКА АДРЕСИ ДЛЯ ПОШУКУ НА КАРТІ
-    # --------------------------------------------------
+    candidate = candidates[0]
+    kind = candidate["kind"]
+    place = candidate["name"]
+    house = candidate.get("house")
 
-    for candidate in candidates:
-        kind = candidate["kind"]
-        place = candidate["name"]
-        house = candidate.get("house")
+    if kind == "address":
+        query = f"{place} {house}, Київ"
+    elif kind == "street":
+        query = f"{place}, Київ"
+    elif kind == "metro":
+        query = f"метро {place}, Київ"
+    elif kind == "poi":
+        query = f"{place}, Київ"
+    else:
+        query = f"{place}, Київська область"
 
-        if kind == "address":
-            query = f"{place} {house}, Київ"
-
-        elif kind == "street":
-            query = f"{place}, Київ"
-
-        elif kind == "metro":
-            query = f"метро {place}, Київ"
-
-        elif kind == "poi":
-            query = f"{place}, Київ"
-
-        elif kind == "locality":
-            query = f"{place}, Київська область"
-
-        else:
-            query = f"{place}, Київ"
-
-        query = query.strip()
-
-        if not query:
-            continue
-
-        print(
-            "AUTO LOCATION: адресу підготовлено для пошуку на карті:",
-            query
-        )
-
-        return query
-
-    print("AUTO LOCATION: адресу для пошуку не знайдено")
-    return None
+    print("AUTO LOCATION: адреса для пошуку на карті:", query)
+    return query
 
 # ================= ЗУПИНКА БОТА =================
 
