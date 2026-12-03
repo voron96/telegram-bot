@@ -1541,7 +1541,7 @@ async def geocode_address(request):
 
         timeout = aiohttp.ClientTimeout(total=15)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 "https://api.geoapify.com/v1/geocode/search",
                 params=params
@@ -1571,6 +1571,19 @@ async def geocode_address(request):
         results = []
 
         for item in data.get("results", []):
+            print(
+                "GEOAPIFY RESULT ITEM:",
+                {
+                    "name": item.get("name", ""),
+                    "city": item.get("city", ""),
+                    "state": item.get("state", ""),
+                    "formatted": item.get("formatted", ""),
+                    "lat": item.get("lat"),
+                    "lon": item.get("lon"),
+                    "result_type": item.get("result_type", "")
+                }
+            )
+
             results.append({
                 "lat": item.get("lat"),
                 "lon": item.get("lon"),
@@ -1581,8 +1594,6 @@ async def geocode_address(request):
                 "result_type": item.get("result_type", ""),
                 "rank": item.get("rank", {}),
                 "country_code": item.get("country_code", ""),
-
-                # Додаткова інформація про тип об'єкта
                 "category": item.get("category", ""),
                 "address_type": item.get("address_type", ""),
                 "name": item.get("name", ""),
@@ -1592,6 +1603,10 @@ async def geocode_address(request):
                 "osm_type": item.get("osm_type", ""),
                 "osm_id": item.get("osm_id", "")
             })
+
+        return web.json_response({
+            "results": results
+        })
 
         return web.json_response({
             "results": results
