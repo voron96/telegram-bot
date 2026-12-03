@@ -373,6 +373,8 @@ async def add_pin_button(update, context):
 
         # ---------- АВТОМАТИЧНИЙ ПОШУК АДРЕСИ ----------
 
+        await asyncio.sleep(45)
+
         detected = await find_location_in_announcement(message_text)
 
         if not detected:
