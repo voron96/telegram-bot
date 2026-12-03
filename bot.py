@@ -1477,7 +1477,7 @@ async def geocode_address(request):
 
         timeout = aiohttp.ClientTimeout(total=15)
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(
                 "https://api.geoapify.com/v1/geocode/search",
                 params=params
@@ -1532,16 +1532,35 @@ async def geocode_address(request):
         return web.json_response({
             "results": results
         })
-    
+
+    except Exception as error:
+        print(
+            "GEOCODING SEARCH ERROR:",
+            repr(error)
+        )
+
+        return web.json_response(
+            {"error": "Не вдалося виконати пошук"},
+            status=500
+        )
+
+
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
 def count_emoji(text: str) -> int:
     if not text:
         return 0
-    pattern = re.compile(r"[\p{Extended_Pictographic}]", flags=re.UNICODE)
+
+    pattern = re.compile(
+        r"[\p{Extended_Pictographic}]",
+        flags=re.UNICODE
+    )
+
     return len(pattern.findall(text))
 
+
 # ================= СЛУЖБОВІ ФУНКЦІЇ =================
+
 def user_link(user):
     return f'<a href="tg://user?id={user.id}">{user.full_name}</a>'
 
