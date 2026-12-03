@@ -292,7 +292,8 @@ async def auto_detect_vacancy_location(
     )
     return
 
-# ================= КНОПКА ДОДАВАННЯ МІТКИ =================
+
+# ================= КНОПКА ТА АВТОМАТИЧНЕ ДОДАВАННЯ МІТКИ =================
 
 async def add_pin_button(update, context):
     msg = update.effective_message
@@ -322,9 +323,7 @@ async def add_pin_button(update, context):
 
     print("ADD PIN SOURCE:", {
         "message_id": msg.message_id,
-        "text": repr(msg.text),
-        "caption": repr(msg.caption),
-        "saved_text": repr(message_text)
+        "text": repr(message_text)
     })
 
     try:
@@ -363,7 +362,6 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
-        # Видалення запиту після завершення 5 хвилин
         asyncio.create_task(
             expire_map_request(
                 context,
@@ -373,9 +371,124 @@ async def add_pin_button(update, context):
             )
         )
 
-    except Exception as error:
-        print("MAP BUTTON ERROR:", error)
+        # ---------- АВТОМАТИЧНИЙ ПОШУК АДРЕСИ ----------
 
+        detected = await find_location_in_announcement(message_text)
+
+        if not detected:
+            print("AUTO MAP: адресу в оголошенні не знайдено")
+            return
+
+        print("AUTO MAP SEARCH:", detected)
+
+        api_url = (
+            "https://telegram-bot-production-b3fe24ca.up.railway.app"
+            "/api/geocode"
+        )
+
+        timeout = aiohttp.ClientTimeout(total=20)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                api_url,
+                params={"text": detected}
+            ) as response:
+
+                if response.status != 200:
+                    print("AUTO MAP GEOCODE HTTP ERROR:", response.status)
+                    return
+
+                geocode_data = await response.json()
+
+        results = geocode_data.get("results", [])
+
+        print("AUTO MAP GEOCODE RESULTS:", results[:3])
+
+        if not results:
+            print("AUTO MAP: координати не знайдено")
+            return
+
+        place = results[0]
+
+        latitude = float(place["lat"])
+        longitude = float(place["lon"])
+
+        if not (
+            -90 <= latitude <= 90
+            and -180 <= longitude <= 180
+        ):
+            print("AUTO MAP: некоректні координати")
+            return
+
+        label = str(
+            place.get("formatted") or detected
+        )[:200]
+
+        # ---------- АВТОМАТИЧНЕ ЗБЕРЕЖЕННЯ МІТКИ ----------
+
+        created = datetime.utcnow()
+        marker_expires = created + timedelta(hours=12)
+
+        with sqlite3.connect(MAP_DB) as db:
+            cursor = db.execute("""
+                INSERT INTO vacancy_markers
+                (
+                    user_id, chat_id, message_id, text,
+                    latitude, longitude, label,
+                    created_at, expires_at,
+                    button_message_id, is_closed
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            """, (
+                user.id,
+                msg.chat_id,
+                msg.message_id,
+                message_text,
+                latitude,
+                longitude,
+                label,
+                created.isoformat(),
+                marker_expires.isoformat(),
+                sent.message_id
+            ))
+
+            marker_id = cursor.lastrowid
+
+            db.execute("""
+                DELETE FROM pending_map_requests
+                WHERE request_id = ?
+            """, (request_id,))
+
+        # ---------- ЗАМІНА КНОПКИ ----------
+
+        view_url = (
+            "https://t.me/PartTimeJobHub_bot_bot"
+            f"?startapp=marker_{marker_id}"
+        )
+
+        view_keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🗺 Переглянути оголошення на карті",
+                url=view_url
+            )
+        ]])
+
+        await context.bot.edit_message_reply_markup(
+            chat_id=msg.chat_id,
+            message_id=sent.message_id,
+            reply_markup=view_keyboard
+        )
+
+        print(
+            "AUTO MAP MARKER SAVED:",
+            marker_id,
+            label,
+            latitude,
+            longitude
+        )
+
+    except Exception as error:
+        print("AUTO MAP ERROR:", repr(error))
 
 # ================= НАТИСКАННЯ КНОПКИ =================
 
