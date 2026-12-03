@@ -1440,8 +1440,35 @@ async def geocode_address(request):
                 "error": "Адресу не знайдено в локальній базі, Geoapify API key відсутній"
             })
 
+        # Якщо локально не знайдено будинок,
+        # шукаємо вулицю без номера
+        geoapify_query = query
+
+        house_match = re.search(
+            r"\b(\d+[a-zа-яіїє]?(?:[-/]\d+[a-zа-яіїє]?)?)\b",
+            query,
+            re.IGNORECASE
+        )
+
+        if house_match:
+            geoapify_query = re.sub(
+                re.escape(house_match.group(1)),
+                " ",
+                query,
+                count=1,
+                flags=re.IGNORECASE
+            )
+
+            geoapify_query = re.sub(
+                r"\s+",
+                " ",
+                geoapify_query
+            ).strip(" ,.-")
+
+        print("GEOAPIFY QUERY:", geoapify_query)
+
         params = {
-            "text": query,
+            "text": geoapify_query,
             "format": "json",
             "limit": 10,
             "filter": "countrycode:ua",
@@ -1471,7 +1498,7 @@ async def geocode_address(request):
                     content_type=None
                 )
 
-                print("GEOAPIFY QUERY:", query)
+                print("GEOAPIFY QUERY:", geoapify_query)
                 print(
                     "GEOAPIFY RESULTS:",
                     len(data.get("results", []))
@@ -1505,18 +1532,7 @@ async def geocode_address(request):
         return web.json_response({
             "results": results
         })
-
-    except Exception as error:
-        print(
-            "GEOCODING SEARCH ERROR:",
-            repr(error)
-        )
-
-        return web.json_response(
-            {"error": "Не вдалося виконати пошук"},
-            status=500
-        )
-
+    
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
 def count_emoji(text: str) -> int:
