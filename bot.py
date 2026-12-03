@@ -294,6 +294,7 @@ async def auto_detect_vacancy_location(
 
 
 
+
 # ================= КНОПКА ТА АВТОМАТИЧНЕ ДОДАВАННЯ МІТКИ =================
 
 async def add_pin_button(update, context):
@@ -314,8 +315,7 @@ async def add_pin_button(update, context):
 
     request_id = secrets.token_urlsafe(8)
 
-    # Запит діє 50 хвилин.
-    # Автоматичне розміщення — через 45 хвилин.
+    # Запит зберігається 50 хвилин для ручного розміщення.
     expires = (
         datetime.utcnow() + timedelta(minutes=50)
     ).isoformat()
@@ -342,7 +342,7 @@ async def add_pin_button(update, context):
             )
         ]])
 
-        # 1. ОДРАЗУ ДОДАЄМО КНОПКУ ПІД ОГОЛОШЕННЯМ
+        # 1. СПОЧАТКУ ОДРАЗУ ПУБЛІКУЄМО КНОПКУ
         sent = await msg.reply_text(
             f"Автор оголошення: {user_link(user)}",
             reply_markup=keyboard,
@@ -350,6 +350,7 @@ async def add_pin_button(update, context):
             disable_notification=True
         )
 
+        # 2. ЗБЕРІГАЄМО ЗАПИТ ДЛЯ MINI APP
         with sqlite3.connect(MAP_DB) as db:
             db.execute("""
                 INSERT INTO pending_map_requests
@@ -366,10 +367,11 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
+        # Відлік 45 секунд починається після публікації кнопки.
         loop = asyncio.get_running_loop()
         started_at = loop.time()
 
-        # 2. ЗАПУСКАЄМО ВИДАЛЕННЯ ЗАПИТУ ЧЕРЕЗ 50 ХВИЛИН
+        # 3. ОКРЕМО ЗАПУСКАЄМО ОЧИЩЕННЯ ЗАПИТУ ЧЕРЕЗ 50 ХВИЛИН
         asyncio.create_task(
             expire_map_request(
                 context,
@@ -379,10 +381,10 @@ async def add_pin_button(update, context):
             )
         )
 
-        # 3. ПОШУК АДРЕСИ ВИКОНУЄТЬСЯ У ФОНІ
+        # 4. ПОШУК АДРЕСИ ПОЧИНАЄТЬСЯ ОДРАЗУ У ФОНІ
         async def auto_add_marker():
             try:
-                await asyncio.sleep(45)
+                print("AUTO MAP: починаю пошук адреси")
 
                 detected = await find_location_in_announcement(
                     message_text
@@ -442,20 +444,22 @@ async def add_pin_button(update, context):
                     place.get("formatted") or detected
                 )[:200]
 
-                # 4. ЧЕКАЄМО ДО 45 ХВИЛИН ВІД ПУБЛІКАЦІЇ
+                print(
+                    "AUTO MAP: адресу знайдено, очікую завершення 45 секунд"
+                )
+
+                # 5. ЧЕКАЄМО ДО 45 СЕКУНД ВІД ПУБЛІКАЦІЇ КНОПКИ
                 elapsed = loop.time() - started_at
-                remaining = max(0, 45 * 60 - elapsed)
+                remaining = max(0, 45 - elapsed)
 
                 if remaining:
                     await asyncio.sleep(remaining)
 
-                # 5. ПЕРЕВІРЯЄМО, ЧИ ЗАПИТ ЩЕ НЕ ВИКОРИСТАНО ВРУЧНУ
+                # 6. ПЕРЕВІРЯЄМО, ЧИ ЛЮДИНА НЕ ПІДТВЕРДИЛА МІТКУ
                 created = datetime.utcnow()
                 marker_expires = created + timedelta(hours=12)
 
                 with sqlite3.connect(MAP_DB) as db:
-                    db.row_factory = sqlite3.Row
-
                     pending = db.execute("""
                         SELECT request_id
                         FROM pending_map_requests
@@ -498,7 +502,7 @@ async def add_pin_button(update, context):
                         WHERE request_id = ?
                     """, (request_id,))
 
-                # 6. ЗАМІНЮЄМО КНОПКУ НА ПЕРЕГЛЯД МІТКИ
+                # 7. ЗАМІНЮЄМО КНОПКУ НА ПЕРЕГЛЯД МІТКИ
                 view_url = (
                     "https://t.me/PartTimeJobHub_bot_bot"
                     f"?startapp=marker_{marker_id}"
