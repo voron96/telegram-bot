@@ -385,6 +385,7 @@ let selectedPlace = null;
 let temporaryMarker = null;
 let homeMarker = null;
 let homeLocation = null;
+let autoSaveSearchResult = false;
 
 // ==================================================
 // 4. ДОПОМІЖНІ ФУНКЦІЇ
@@ -878,9 +879,12 @@ async function searchAddress() {
     return;
   }
 
-  if (searchButton.disabled) {
+    if (searchButton.disabled) {
     return;
   }
+
+  const shouldAutoSaveThisSearch = autoSaveSearchResult;
+  autoSaveSearchResult = false;
 
   searchButton.disabled = true;
   resultsBox.style.display = 'none';
@@ -1759,8 +1763,11 @@ function findNearbyHouse(results, houseNumber) {
 
     choosePlace(item.lat, item.lon, item.label);
     setStatus(message);
-  }
 
+    if (mode === 'vacancy' && shouldAutoSaveThisSearch) {
+      saveButton.click();
+    }
+    
   // --------------------------------------------------
   // 16. ОСНОВНА ЛОГІКА ПОШУКУ
   // --------------------------------------------------
@@ -2502,6 +2509,7 @@ async function initializeTelegramMode() {
           '📍 Знайдено адресу в оголошенні. Шукаємо її на карті...'
         );
 
+        autoSaveSearchResult = true;
         searchButton.click();
       } else {
         setStatus(
