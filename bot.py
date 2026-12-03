@@ -356,15 +356,6 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
-        # Автоматичний пошук місця через 45 секунд
-        create_background_task(
-            auto_detect_vacancy_location(
-                request_id,
-                msg.chat_id,
-                msg.message_id
-            )
-        )
-
         # Видалення запиту після завершення 5 хвилин
         asyncio.create_task(
             expire_map_request(
@@ -675,28 +666,52 @@ async def check_map_request_access(request):
 
         # Автор оголошення має право додавати мітку
         if row["user_id"] == user_id:
-            return web.json_response({
-                "success": True,
-                "can_edit": True
-            })
+            can_edit = True
 
-        # Перевіряємо, чи користувач адміністратор цього чату
-        if not map_bot:
-            return web.json_response(
-                {"error": "Бот ще не запущений"},
-                status=503
+        else:
+            # Перевіряємо, чи користувач адміністратор цього чату
+            if not map_bot:
+                return web.json_response(
+                    {"error": "Бот ще не запущений"},
+                    status=503
+                )
+
+            member = await map_bot.get_chat_member(
+                chat_id=row["chat_id"],
+                user_id=user_id
             )
 
-        member = await map_bot.get_chat_member(
-            chat_id=row["chat_id"],
-            user_id=user_id
-        )
+            can_edit = member.status in ("administrator", "creator")
 
-        can_edit = member.status in ("administrator", "creator")
+        if not can_edit:
+            return web.json_response({
+                "success": True,
+                "can_edit": False
+            })
+
+        # Розпізнаємо адресу з оригінального оголошення
+        search_address = ""
+
+        try:
+            detected = await find_location_in_announcement(
+                row["text"]
+            )
+
+            if isinstance(detected, str):
+                search_address = detected.strip()
+
+            print(
+                "MAP SEARCH ADDRESS:",
+                search_address or "АДРЕСУ НЕ ЗНАЙДЕНО"
+            )
+
+        except Exception as error:
+            print("MAP ADDRESS DETECTION ERROR:", error)
 
         return web.json_response({
             "success": True,
-            "can_edit": can_edit
+            "can_edit": True,
+            "search_address": search_address
         })
 
     except Exception as error:
