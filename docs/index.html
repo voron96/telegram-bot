@@ -1780,10 +1780,27 @@ function findNearbyHouse(results, houseNumber) {
 
   
     let results = await searchAll(
-      requestedHouse
-        ? placeName + ' ' + requestedHouse + ', Київ'
-        : placeName
-    );
+  requestedHouse
+    ? placeName + ' ' + requestedHouse + ', Київ'
+    : placeName
+);
+
+// Якщо шукаємо адресу з номером будинку,
+// додатково перевіряємо запит із типом вулиці.
+if (requestedHouse) {
+  const streetVariants = await Promise.all([
+    searchAll(
+      'вулиця ' + placeName + ' ' + requestedHouse + ', Київ'
+    ),
+    searchAll(
+      'вул. ' + placeName + ' ' + requestedHouse + ', Київ'
+    )
+  ]);
+
+  results = results.concat(
+    ...streetVariants
+  );
+}
 
     // Якщо очищений запит не дав відповідного результату,
     // пробуємо початковий текст.
