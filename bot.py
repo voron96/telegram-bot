@@ -2387,12 +2387,28 @@ async def find_location_in_announcement(text):
             )
             if re.search(station_pattern, normalized_line):
                 add(fallback_candidates, "metro", station)
-
         
-        # 5. Відомі орієнтири та помилкові написання
-        # Шукаємо назви всередині будь-якого тексту,
-        # навіть без ком, тире та спеціальних слів.
+        # 5. Відомі орієнтири, помилкові назви та ЖК
 
+        # Спочатку перевіряємо, чи це житловий комплекс.
+        # "ЖК Республіки" та "ЖК Республіка" мають
+        # вести до одного правильного запиту.
+
+        housing_complex_found = False
+
+        housing_patterns = {
+            "республіка": (
+                r"\bжк\.?\s+республік(?:а|и|у|ою|і)\b",
+                "ЖК Республіка"
+            )
+        }
+
+        for key, (pattern, correct_name) in housing_patterns.items():
+            if re.search(pattern, normalized_line):
+                add(fallback_candidates, "poi", correct_name)
+                housing_complex_found = True
+
+        # Перевіряємо помилкові написання відомих об'єктів.
         for alias, correct_name in place_aliases.items():
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
@@ -2401,7 +2417,11 @@ async def find_location_in_announcement(text):
             if re.search(alias_pattern, normalized_line):
                 add(fallback_candidates, "poi", correct_name)
 
+        # Перевіряємо звичайні назви орієнтирів.
         for place in known_places:
+            if place == "Республіка" and housing_complex_found:
+                continue
+
             place_pattern = (
                 r"(?<!\w)" + re.escape(norm(place)) + r"(?!\w)"
             )
