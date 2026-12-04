@@ -1523,14 +1523,6 @@ async def geocode_address(request):
         ranked = []
         seen = set()
 
-        query_has_kyiv = bool(
-            re.search(
-                r"\b(київ|киев|kyiv|kiev)\b",
-                query,
-                re.IGNORECASE
-            )
-        )
-
         for item in results:
             try:
                 lat = float(item.get("lat"))
@@ -1643,20 +1635,6 @@ async def geocode_address(request):
                     for word in bad_words
                 ):
                     score -= 100
-
-            # Якщо користувач указав Київ,
-            # відкидаємо результати з інших міст.
-            if query_has_kyiv and city:
-                city_is_kyiv = bool(
-                    re.search(
-                        r"\b(київ|киев|kyiv|kiev)\b",
-                        city,
-                        re.IGNORECASE
-                    )
-                )
-
-                if not city_is_kyiv:
-                    continue
 
             key = (round(lat, 5), round(lon, 5))
 
