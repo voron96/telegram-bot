@@ -1509,9 +1509,12 @@ async def geocode_address(request):
         seen = set()
 
         query_has_kyiv = bool(
-            re.search(r"\b(київ|kyiv|kiev)\b", query_norm)
+            re.search(
+                r"\b(київ|киев|kyiv|kiev)\b",
+                query,
+                re.IGNORECASE
+            )
         )
-
         for item in results:
             try:
                 lat = float(item.get("lat"))
@@ -1554,7 +1557,7 @@ async def geocode_address(request):
                 normalize(name + " " + street + " " + formatted).split()
             )
 
-            if requested_words:
+                        if requested_words:
                 overlap = len(requested_words & result_words)
                 score += int(40 * overlap / len(requested_words))
 
@@ -1625,10 +1628,18 @@ async def geocode_address(request):
                 ):
                     score -= 100
 
+            # Якщо користувач указав Київ,
+            # відкидаємо результати з інших міст.
             if query_has_kyiv and city:
-                city_norm = normalize(city)
+                city_is_kyiv = bool(
+                    re.search(
+                        r"\b(київ|киев|kyiv|kiev)\b",
+                        city,
+                        re.IGNORECASE
+                    )
+                )
 
-                if city_norm not in ("київ", "kyiv", "kiev"):
+                if not city_is_kyiv:
                     continue
 
             key = (round(lat, 5), round(lon, 5))
@@ -1678,7 +1689,7 @@ async def geocode_address(request):
             {"error": "Не вдалося виконати пошук"},
             status=500
         )
-
+        
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
 def count_emoji(text: str) -> int:
