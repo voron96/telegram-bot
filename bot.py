@@ -1505,6 +1505,21 @@ async def geocode_address(request):
 
         print("ALL GEOCODING RESULTS:", len(results))
 
+        print(
+            "ПЕРШІ 15 СИРИХ РЕЗУЛЬТАТІВ:",
+            [
+                {
+                    "name": item.get("name"),
+                    "street": item.get("street"),
+                    "house": item.get("housenumber"),
+                    "city": item.get("city"),
+                    "formatted": item.get("formatted"),
+                    "source": item.get("source")
+                }
+                for item in results[:15]
+            ]
+        )
+
         ranked = []
         seen = set()
 
