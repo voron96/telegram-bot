@@ -2137,11 +2137,7 @@ async def daily_scheduler(app):
         await asyncio.sleep((next_time - now_kiev).total_seconds())
         await send_daily_message(app.bot)
 
-
-
-
 # ================= ПОШУК МІСЦЯ В ОГОЛОШЕННІ =================
-
 
 async def find_location_in_announcement(text):
     import re
@@ -2287,26 +2283,27 @@ async def find_location_in_announcement(text):
 
         if normalized_line in forbidden:
             continue
-
+        
         # 1. Адреси з номером будинку.
-        # Працює для "вул. Заньковецької 7"
-        # і "На 10:00, Заньковецької 7".
+        # Не дозволяємо захоплювати довільні слова з оголошення.
         address_patterns = [
             re.compile(
-                r"(?<!\w)" + street_prefix + r"\s+("
+                r"(?<!\w)" + street_prefix
+                + r"\s+(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
+                + r"навпроти\b|з\b|із\b|для\b)("
                 + word + r"(?:\s+" + word + r"){0,3}?)"
                 r"\s*,?\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
             re.compile(
-                r"(?<!\w)(" + word
-                + r"(?:\s+" + word + r"){0,3}?)"
+                r"(?:^|[,;])\s*("
+                + word + r"(?:\s+" + word + r"){0,3}?)"
                 r"\s*,\s*(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
             re.compile(
-                r"(?<!\w)(" + word
-                + r"(?:\s+" + word + r"){0,2}?)"
+                r"(?:^|[,;])\s*("
+                + word + r"(?:\s+" + word + r"){0,2}?)"
                 r"\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             )
@@ -2322,9 +2319,10 @@ async def find_location_in_announcement(text):
                 if norm(street_name) in forbidden:
                     continue
 
-                # Не приймаємо час як номер будинку.
                 if re.fullmatch(r"\d{1,2}", house_number):
-                    before = prepared[max(0, match.start() - 12):match.start()]
+                    before = prepared[
+                        max(0, match.start() - 12):match.start()
+                    ]
                     if re.search(r"\d{1,2}\s*:\s*$", before):
                         continue
 
@@ -2460,7 +2458,8 @@ async def find_location_in_announcement(text):
             if norm(candidate_name) not in forbidden:
                 add(fallback_candidates, "poi", candidate_name)
 
-        # Якщо знайдено адресу з номером будинку,
+        
+    # Якщо знайдено адресу з номером будинку,
     # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
     if address_candidates:
         candidates = address_candidates
