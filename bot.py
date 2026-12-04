@@ -1221,6 +1221,11 @@ async def geocode_address(request):
         else:
             search_queries = [query]
 
+        print("АДРЕСА ДЛЯ ПОШУКУ:", query)
+        print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
+        print("РОЗПІЗНАНИЙ НОМЕР:", requested_house)
+        print("ПОШУКОВІ ЗАПИТИ:", search_queries)    
+
         # Відповідність номера його пріоритету.
         house_priority = {
             number: index
