@@ -1515,6 +1515,7 @@ async def geocode_address(request):
                 re.IGNORECASE
             )
         )
+
         for item in results:
             try:
                 lat = float(item.get("lat"))
@@ -1557,7 +1558,7 @@ async def geocode_address(request):
                 normalize(name + " " + street + " " + formatted).split()
             )
 
-                        if requested_words:
+            if requested_words:
                 overlap = len(requested_words & result_words)
                 score += int(40 * overlap / len(requested_words))
 
@@ -1568,7 +1569,7 @@ async def geocode_address(request):
                     latin(full_name)
                 ).ratio()
             )
-
+            
             # Перевіряємо точний або сусідній номер.
             if requested_house:
                 if house not in house_priority:
