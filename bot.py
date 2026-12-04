@@ -2388,14 +2388,24 @@ async def find_location_in_announcement(text):
             if re.search(station_pattern, normalized_line):
                 add(fallback_candidates, "metro", station)
 
-        # 5. Відомі орієнтири.
-        if normalized_line in place_aliases:
-            add(fallback_candidates, "poi", place_aliases[normalized_line])
+        
+        # 5. Відомі орієнтири та помилкові написання
+        # Шукаємо назви всередині будь-якого тексту,
+        # навіть без ком, тире та спеціальних слів.
+
+        for alias, correct_name in place_aliases.items():
+            alias_pattern = (
+                r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
+            )
+
+            if re.search(alias_pattern, normalized_line):
+                add(fallback_candidates, "poi", correct_name)
 
         for place in known_places:
             place_pattern = (
                 r"(?<!\w)" + re.escape(norm(place)) + r"(?!\w)"
             )
+
             if re.search(place_pattern, normalized_line):
                 add(fallback_candidates, "poi", place)
 
