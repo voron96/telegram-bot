@@ -2286,7 +2286,9 @@ async def find_location_in_announcement(text):
         
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
+        
         address_patterns = [
+            # Адреса з явним позначенням типу вулиці.
             re.compile(
                 r"(?<!\w)" + street_prefix
                 + r"\s+(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
@@ -2295,6 +2297,8 @@ async def find_location_in_announcement(text):
                 r"\s*,?\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
+
+            # Адреса після коми або крапки з комою.
             re.compile(
                 r"(?:^|[,;])\s*("
                 + word + r"(?:\s+" + word + r"){0,3}?)"
@@ -2304,6 +2308,14 @@ async def find_location_in_announcement(text):
             re.compile(
                 r"(?:^|[,;])\s*("
                 + word + r"(?:\s+" + word + r"){0,2}?)"
+                r"\s+(" + number + r")(?![\w:])",
+                re.IGNORECASE
+            ),
+
+            # Окрема назва вулиці перед номером
+            # навіть усередині речення.
+            re.compile(
+                r"(?<!\w)(" + word + r")"
                 r"\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             )
