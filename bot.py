@@ -608,7 +608,8 @@ async def add_pin_button(update, context):
             except Exception as error:
                 print("AUTO MAP ERROR:", repr(error))
 
-        asyncio.create_task(auto_add_marker())
+        # Автоматичне розміщення виконує Mini App через пошук карти.
+        # Старий фоновий геокодер вимкнено, щоб не створювати дублікати.
 
     except Exception as error:
         print("ADD PIN BUTTON ERROR:", repr(error))
