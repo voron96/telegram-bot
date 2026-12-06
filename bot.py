@@ -117,7 +117,17 @@ def inspect_map_geopackage():
                 print("У ФАЙЛІ КАРТИ НЕМАЄ ПОТРІБНИХ ТАБЛИЦЬ:", sorted(missing_tables))
                 return
 
-        print("ФАЙЛ КАРТИ ГОТОВИЙ ✅")
+            points_count = db.execute(
+                "SELECT COUNT(*) FROM points"
+            ).fetchone()[0]
+
+            multipolygons_count = db.execute(
+                "SELECT COUNT(*) FROM multipolygons"
+            ).fetchone()[0]
+
+        print("ГЕОПАКЕТ КАРТИ ГОТОВИЙ ✅")
+        print(f"АДРЕСИ (ТОЧКИ): {points_count}")
+        print(f"МУЛЬТИПОЛІГОНИ: {multipolygons_count}")
 
     except Exception as error:
         print("ПОМИЛКА ПЕРЕВІРКИ ФАЙЛУ КАРТИ:", repr(error))
@@ -1792,7 +1802,7 @@ async def start_map_server():
 
     await site.start()
 
-    print("СЕРВЕР КАРТИ ПРАЦЮЄ ✅")
+    print(f"СЕРВЕР КАРТИ ЗАПУЩЕНИЙ НА ПОРТУ {port} ✅")
 
     return runner
 
