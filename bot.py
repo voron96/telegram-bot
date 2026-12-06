@@ -405,7 +405,7 @@ async def add_pin_button(update, context):
                     async with aiohttp.ClientSession(timeout=timeout) as session:
                         async with session.get(
                             api_url,
-                            params={"text": detected}
+                            params={"text": detected, "scope": "kyiv"}
                         ) as response:
                             if response.status != 200:
                                 print(
@@ -1247,6 +1247,12 @@ async def geocode_address(request):
         query = request.query.get("text", "").strip()
 
         original_query = query
+        # Автоматичне розміщення вакансій без населеного пункту
+        # обмежуємо містом Києвом. Ручний пошук карти й надалі
+        # може охоплювати Київську область.
+        auto_kyiv_only = (
+            request.query.get("scope", "").strip().lower() == "kyiv"
+        )
 
         if not query:
             return web.json_response(
@@ -1451,6 +1457,10 @@ async def geocode_address(request):
                 ]
             elif explicit_kyiv_city:
                 scoped_queries = [candidate_query]
+            elif auto_kyiv_only and not explicit_locality and not explicit_kyiv_oblast:
+                scoped_queries = [
+                    candidate_query + ", Київ, Україна"
+                ]
             elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
             else:
@@ -1891,6 +1901,12 @@ async def geocode_address(request):
 
             if explicit_kyiv_city and not is_kyiv_city:
                 continue
+
+            # Автоматична мітка без явно названого населеного пункту
+            # може бути поставлена тільки в межах міста Києва.
+            if auto_kyiv_only and not explicit_locality and not explicit_kyiv_oblast:
+                if not is_kyiv_city:
+                    continue
 
             if explicit_kyiv_oblast and not is_kyiv_oblast:
                 continue
