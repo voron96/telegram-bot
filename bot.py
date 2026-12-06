@@ -1341,7 +1341,7 @@ async def geocode_address(request):
 
             # Для простого числового номера шукаємо сусідні будинки.
             # Складні номери на кшталт 15/2 або 15-А не змінюємо.
-            simple_house = re.fullmatch(r"(\\d{1,4})", requested_house)
+            simple_house = re.fullmatch(r"(\d{1,4})", requested_house)
             if simple_house:
                 base_number = int(simple_house.group(1))
                 for distance in (1, 2):
