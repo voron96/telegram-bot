@@ -356,12 +356,29 @@ async def add_pin_button(update, context):
             try:
                 print("AUTO MAP: починаю зчитування оголошення")
 
-                detected = await find_location_in_announcement(
+                detected_candidates = await find_location_in_announcement(
                     message_text
                 )
 
-                if not detected:
+                if not detected_candidates:
                     print("AUTO MAP: місце не розпізнано")
+                    return
+
+                # Розпізнавач повертає список рядків; геокодер приймає один.
+                if isinstance(detected_candidates, list):
+                    detected = next(
+                        (
+                            str(candidate).strip()
+                            for candidate in detected_candidates
+                            if str(candidate).strip()
+                        ),
+                        ""
+                    )
+                else:
+                    detected = str(detected_candidates).strip()
+
+                if not detected:
+                    print("AUTO MAP: порожній пошуковий запит")
                     return
 
                 print("AUTO MAP SEARCH:", detected)
@@ -1388,7 +1405,7 @@ async def geocode_address(request):
             if requested_house and house_variants:
                 for number in house_variants:
                     candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\\d)",
+                        re.escape(requested_house) + r"(?!\d)",
                         number,
                         source_query,
                         count=1,
@@ -1846,9 +1863,9 @@ async def geocode_address(request):
             if not street_candidate:
                 name_is_street = bool(
                     re.search(
-                        r"\\b(вулиця|вул|улица|ул|street|str|"
+                        r"\b(вулиця|вул|улица|ул|street|str|"
                         r"проспект|просп|avenue|бульвар|бул|"
-                        r"провулок|пров|lane|road|шосе)\\b",
+                        r"провулок|пров|lane|road|шосе)\b",
                         name.lower()
                     )
                 )
@@ -2635,8 +2652,9 @@ async def find_location_in_announcement(text):
         "осіб", "людей", "мм", "см",
 
         # Будівельні роботи
-        "штукатурка", "малярка", "плитка",
-        "будівництво",
+        "штукатурка", "штукатурку", "штукатурки", "штукатуркою",
+        "малярка", "малярку", "малярки", "плитка", "плитку",
+        "будівництво", "будівництва",
 
         # Службові слова, які не є назвами вулиць
         "до", "з", "із", "від", "на", "по",
@@ -2708,7 +2726,17 @@ async def find_location_in_announcement(text):
 
                 if norm(street_name) in forbidden:
                     continue
-                    
+
+                # Не сприймаємо площу, вагу й оплату як номер будинку.
+                after_number = prepared[match.end(2):]
+                if re.match(
+                    r"\s*(?:кв\.?\s*м(?:\b|$)|м(?:²|2)?\b|см\b|мм\b|"
+                    r"кг\b|грн\b|%|чол\.?\b|люд(?:ей|ини?)?\b)",
+                    after_number,
+                    flags=re.IGNORECASE
+                ):
+                    continue
+
                 # Діапазон чисел (наприклад, 2-3) не є номером будинку.
                 if re.fullmatch(
                     r"\d{1,4}\s*[-–—]\s*\d{1,4}",
