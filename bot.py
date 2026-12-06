@@ -1422,6 +1422,17 @@ async def geocode_address(request):
                         flags=re.IGNORECASE
                     )
                     base_search_queries.append((source_index, candidate_query))
+
+                # Після перевірки точного та сусідніх номерів
+                # шукаємо саму вулицю без номера в тому самому місті.
+                street_only_query = re.sub(
+                    re.escape(house_match.group(1)) + r"(?!\d)",
+                    " ",
+                    source_query,
+                    count=1,
+                    flags=re.IGNORECASE
+                )
+                base_search_queries.append((source_index, street_only_query))
             else:
                 base_search_queries.append((source_index, source_query))
 
