@@ -1458,12 +1458,34 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
-    # Якщо знайдено адресу з номером будинку,
-    # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
+    # Якщо в оголошенні прямо вказано населений пункт,
+    # додаємо його до адреси/вулиці/орієнтира.
+    # Не можна автоматично підміняти його Києвом.
+    locality_candidates = [
+        item for item in fallback_candidates
+        if item["kind"] == "locality"
+    ]
+    explicit_locality = (
+        locality_candidates[0]["name"]
+        if locality_candidates else ""
+    )
+
+    is_kyiv_locality = norm(explicit_locality) in {
+        "київ", "киев", "kyiv", "kiev"
+    }
+
     if address_candidates:
         candidates = address_candidates
     else:
-        candidates = fallback_candidates
+        candidates = [
+            item for item in fallback_candidates
+            if item["kind"] != "locality"
+        ]
+
+        # Якщо в оголошенні є лише населений пункт,
+        # шукаємо сам населений пункт.
+        if not candidates and locality_candidates:
+            candidates = locality_candidates
 
     if not candidates:
         print("AUTO LOCATION: чітке місце не розпізнано")
@@ -1476,16 +1498,31 @@ async def find_location_in_announcement(text):
         place = candidate["name"]
         house = candidate.get("house")
 
-        if kind == "address":
-            query = f"{place} {house}, Київ"
-        elif kind == "street":
-            query = f"{place}, Київ"
-        elif kind == "metro":
-            query = f"метро {place}, Київ"
-        elif kind == "poi":
-            query = f"{place}, Київ"
+        if kind == "locality":
+            if is_kyiv_locality:
+                query = place
+            else:
+                query = f"{place}, Київська область"
         else:
-            query = f"{place}, Київська область"
+            if explicit_locality:
+                if is_kyiv_locality:
+                    location_context = "Київ"
+                else:
+                    location_context = (
+                        f"{explicit_locality}, Київська область"
+                    )
+            else:
+                # Канал і карта орієнтовані на Київ та область.
+                location_context = "Київ"
+
+            if kind == "address":
+                query = f"{place} {house}, {location_context}"
+            elif kind == "street":
+                query = f"{place}, {location_context}"
+            elif kind == "metro":
+                query = f"метро {place}, {location_context}"
+            else:
+                query = f"{place}, {location_context}"
 
         if query not in queries:
             queries.append(query)
