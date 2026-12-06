@@ -1467,8 +1467,17 @@ async function searchAddress() {
 
   function isStreet(item) {
     const type = getItemType(item);
+    const name = String(item.name || '').toLowerCase();
+    const street = String(item.street || '').trim();
+
+    // Geoapify може повернути реальну вулицю в полі street,
+    // але не заповнити result_type/category/address_type.
+    // Не відкидаємо такий результат лише через порожній тип.
+    const explicitStreetName = /\\b(вулиця|вул\\.?|улица|ул\\.?|street|str\\.?|road|проспект|просп\\.?|бульвар|бул\\.?|провулок|пров\\.?|шосе)\\b/i.test(name);
 
     return (
+      Boolean(street) ||
+      explicitStreetName ||
       type.includes('street') ||
       type.includes('road') ||
       type.includes('residential') ||
