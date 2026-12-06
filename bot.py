@@ -384,15 +384,6 @@ async def add_pin_button(update, context):
 
                 print("AUTO MAP FIRST CANDIDATE:", detected)
 
-                detected_variants = get_street_name_variants(detected)
-                if len(detected_variants) > 2:
-                    print(
-                        "AUTO MAP: неоднозначна стара назва; "
-                        "автоматичну мітку не створюю:",
-                        detected
-                    )
-                    return
-
                 detected_house = re.search(
                     r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
                     detected,
@@ -1356,19 +1347,6 @@ async def geocode_address(request):
         query = request.query.get("text", "").strip()
 
         original_query = query
-        dictionary_variants = get_street_name_variants(original_query)
-
-        # Однозначне перейменування використовуємо як основний запит.
-        # Якщо стара назва має кілька сучасних відповідників,
-        # перевіряємо всі варіанти, не вгадуючи один.
-        query = (
-            dictionary_variants[1]
-            if len(dictionary_variants) == 2
-            else original_query
-        )
-
-        if query != original_query:
-            print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
 
         if not query:
             return web.json_response(
@@ -1500,7 +1478,7 @@ async def geocode_address(request):
         )
 
         base_search_queries = []
-        source_variants = dictionary_variants or [query]
+        source_variants = [original_query]
 
         # Підтримуємо відмінювання однословних назв вулиць.
         # Наприклад: "Екскаваторну" -> "Екскаваторна".
@@ -2756,11 +2734,6 @@ async def find_location_in_announcement(text):
         if not name:
             return
 
-        # Кожна знайдена вулиця проходить через спільний словник.
-        # Неоднозначні назви залишаються без автоматичної підміни.
-        if kind in ("street", "address"):
-            name = apply_street_name_dictionary(name)
-
         key = (kind, norm(name), norm(house or ""))
 
         if not key[1]:
@@ -2877,53 +2850,6 @@ async def find_location_in_announcement(text):
         if normalized_line in forbidden:
             continue
 
-        # 0. Старі назви вулиць зі словника розпізнаємо
-        # навіть без префікса «вул.» і без номера будинку.
-        for entry in load_street_dictionary().get("aliases", []):
-            old_name = str(entry.get("old_name") or "").strip()
-            if not old_name:
-                continue
-
-            normalized_old = norm(old_name)
-            old_words = normalized_old.split()
-            if (
-                len(old_words) == 1
-                and len(old_words[0]) >= 5
-                and old_words[0].endswith(("а", "я"))
-            ):
-                old_stem = re.escape(old_words[0][:-1])
-                old_pattern = (
-                    r"(?<!\w)" + old_stem
-                    + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
-                )
-            else:
-                old_pattern = (
-                    r"(?<!\w)"
-                    + r"\s+".join(re.escape(word) for word in old_words)
-                    + r"(?!\w)"
-                )
-
-            if not re.search(old_pattern, normalized_line):
-                continue
-
-            targets = entry.get("new_names") or []
-            single_target = str(entry.get("new_name") or "").strip()
-            if single_target:
-                targets = [single_target]
-
-            targets = [
-                str(target).strip()
-                for target in targets
-                if str(target).strip()
-            ]
-
-            # Однозначне перейменування шукаємо за новою назвою.
-            # Неоднозначну стару назву залишаємо старою:
-            # подальша перевірка не дозволить автоматично вгадати вулицю.
-            dictionary_name = targets[0] if len(targets) == 1 else old_name
-            add(fallback_candidates, "street", dictionary_name)
-
-        
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
         
