@@ -403,6 +403,21 @@ async def add_pin_button(update, context):
                     )
                     return
 
+                # Якщо в оголошенні є номер будинку, приймаємо
+                # тільки точну адресу, не сусідній будинок.
+                detected_house = re.search(
+                    r"(?<!\\d)(\\d{1,4}[a-zа-яіїєґ]?(?:[-/]\\d{1,4}[a-zа-яіїєґ]?)?)(?!\\d)",
+                    detected,
+                    flags=re.IGNORECASE
+                )
+                if detected_house and results[0].get("house_match") != "exact":
+                    print(
+                        "AUTO MAP: точний номер будинку не знайдено; "
+                        "мітку не створюю:",
+                        detected_house.group(1)
+                    )
+                    return
+
                 # Сервер уже відсортував результати за відповідністю.
                 place = results[0]
 
@@ -1288,33 +1303,9 @@ async def geocode_address(request):
                 query_norm.replace(requested_house, " ")
             )
 
-        # Шукаємо тільки вказаний номер будинку.
-        # Порядок пошуку номерів будинків:
-        # спочатку точний, потім найближчі сусідні.
-        house_variants = []
-
-        if requested_house and requested_house.isdigit():
-            base_house = int(requested_house)
-
-            house_variants = [
-                str(base_house),
-                str(base_house - 1),
-                str(base_house + 1),
-                str(base_house - 2),
-                str(base_house + 2),
-                str(base_house - 3),
-                str(base_house + 3),
-                str(base_house - 4),
-                str(base_house + 4)
-            ]
-
-            house_variants = [
-                number for number in house_variants
-                if int(number) > 0
-            ]
-
-        elif requested_house:
-            house_variants = [requested_house]
+        # Сервер шукає тільки точний номер.
+        # Сусідні номери — запасний крок лише в ручному пошуку карти.
+        house_variants = [requested_house] if requested_house else []
 
         # Формуємо пошукові варіанти зі словника.
         # Для загального пошуку окремо перевіряємо Київ і область.
