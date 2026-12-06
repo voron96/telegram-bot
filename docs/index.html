@@ -1777,34 +1777,45 @@ function findNearbyHouse(results, houseNumber) {
     setStatus('Шукаємо місце...');
 
     // Спочатку виконуємо один загальний пошук.
+    // Формуємо правильний запит із назвою вулиці та містом.
+    const streetPrefixMatch = originalQuery.match(
+      /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)/i
+    );
 
-  
-    let results = await searchAll(
-  requestedHouse
-    ? placeName + ' ' + requestedHouse + ', Київ'
-    : 'вулиця ' + placeName + ', Київ'
-);
+    const searchBase = explicitStreet
+      ? (streetPrefixMatch ? streetPrefixMatch[0] : 'вулиця') + ' ' + placeName
+      : placeName;
 
-// Якщо шукаємо адресу з номером будинку,
-// додатково перевіряємо запит із типом вулиці.
-if (requestedHouse) {
-  const streetVariants = await Promise.all([
-    searchAll(
-      'вулиця ' + placeName + ' ' + requestedHouse + ', Київ'
-    ),
-    searchAll(
-      'вул. ' + placeName + ' ' + requestedHouse + ', Київ'
-    )
-  ]);
+    const hasKyiv = /\b(київ|киев|kyiv|kiev)\b/i.test(originalQuery);
 
-  results = results.concat(
-    ...streetVariants
-  );
-}
+    const addKyiv = explicitStreet && !hasKyiv && !explicitCity
+      ? ', Київ'
+      : '';
 
-    // Якщо очищений запит не дав відповідного результату,
-    // пробуємо початковий текст.
+    const primarySearchQuery = requestedHouse
+      ? searchBase + ' ' + requestedHouse + addKyiv
+      : searchBase + addKyiv;
 
+    let results = await searchAll(primarySearchQuery);
+
+    // Якщо шукаємо адресу з номером будинку,
+    // додатково перевіряємо варіанти написання вулиці.
+    if (requestedHouse) {
+      const streetVariants = await Promise.all([
+        searchAll(
+          'вулиця ' + placeName + ' ' + requestedHouse + ', Київ'
+        ),
+        searchAll(
+          'вул. ' + placeName + ' ' + requestedHouse + ', Київ'
+        )
+      ]);
+
+      results = results.concat(
+        ...streetVariants
+      );
+    }
+
+    // Повторний пошук також повинен зберігати уточнення Києва.
     if (
       normalize(originalQuery) !== normalize(placeName) &&
       !results.some(function(item) {
@@ -1814,11 +1825,14 @@ if (requestedHouse) {
         );
       })
     ) {
-      const originalResults = await searchAll(originalQuery);
+      const originalSearchQuery = explicitStreet && !hasKyiv && !explicitCity
+        ? originalQuery + ', Київ'
+        : originalQuery;
+
+      const originalResults = await searchAll(originalSearchQuery);
 
       results = results.concat(originalResults);
     }
-
     
     // ------------------------------------------------
     // А. ПОШУК БУДИНКУ
