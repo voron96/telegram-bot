@@ -1589,9 +1589,10 @@ function findNearbyHouse(results, houseNumber) {
 
     const hasKyiv = /\b(київ|киев|kyiv|kiev)\b/i.test(originalQuery);
 
-    const addKyiv = explicitStreet && !hasKyiv && !explicitCity
-      ? ', Київ'
-      : '';
+    // Не підставляємо автоматично "Київ":
+    // карта охоплює також Київську область. Геокодер
+    // сам обмежує результати межами карти.
+    const addKyiv = '';
 
     const primarySearchQuery = requestedHouse
       ? searchBase + ' ' + requestedHouse + addKyiv
@@ -1604,10 +1605,10 @@ function findNearbyHouse(results, houseNumber) {
     if (requestedHouse) {
       const streetVariants = await Promise.all([
         searchAll(
-          'вулиця ' + placeName + ' ' + requestedHouse + ', Київ'
+          'вулиця ' + placeName + ' ' + requestedHouse
         ),
         searchAll(
-          'вул. ' + placeName + ' ' + requestedHouse + ', Київ'
+          'вул. ' + placeName + ' ' + requestedHouse
         )
       ]);
 
@@ -1626,9 +1627,7 @@ function findNearbyHouse(results, houseNumber) {
         );
       })
     ) {
-      const originalSearchQuery = explicitStreet && !hasKyiv && !explicitCity
-        ? originalQuery + ', Київ'
-        : originalQuery;
+      const originalSearchQuery = originalQuery;
 
       const originalResults = await searchAll(originalSearchQuery);
 
