@@ -1480,9 +1480,9 @@ async def geocode_address(request):
 
                     return output
 
-            except Exception as error:
-                print("PHOTON SEARCH ERROR:", repr(error))
-                return []
+                except Exception as error:
+                    print("PHOTON SEARCH ERROR:", repr(error))
+                    return []
 
         results = []
 
