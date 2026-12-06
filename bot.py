@@ -61,13 +61,13 @@ MAP_START_PHOTO_URL = "https://voron96.github.io/telegram-bot/map-start.png"
 
 def download_map_geopackage():
     if os.path.exists(MAP_GPKG) and os.path.getsize(MAP_GPKG) > 10_000_000:
-        print("MAP GEOPACKAGE ALREADY EXISTS ✅")
+        pass
         return
 
     url = "https://github.com/voron96/telegram-bot/releases/download/v1.0.0/planet_30.181.50.313_30.867.50.586.gpkg"
     temp_file = MAP_GPKG + ".part"
 
-    print("DOWNLOADING MAP GEOPACKAGE...")
+    
 
     try:
         request = urllib.request.Request(
@@ -88,7 +88,7 @@ def download_map_geopackage():
 
         os.replace(temp_file, MAP_GPKG)
 
-        print("MAP GEOPACKAGE DOWNLOADED ✅")
+        
 
     except Exception as error:
         if os.path.exists(temp_file):
@@ -98,50 +98,30 @@ def download_map_geopackage():
 
 def inspect_map_geopackage():
     if not os.path.exists(MAP_GPKG):
-        print("MAP GEOPACKAGE NOT FOUND ❌")
+        print("ФАЙЛ КАРТИ НЕ ЗНАЙДЕНО ❌")
         return
 
     try:
         with sqlite3.connect(MAP_GPKG) as db:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
 
-            # Кількість адресних об'єктів
-            for table in ["points", "multipolygons"]:
-                count = db.execute(f"""
-                    SELECT COUNT(*)
-                    FROM "{table}"
-                    WHERE other_tags LIKE '%addr:housenumber%'
-                       OR other_tags LIKE '%addr:street%'
-                       OR other_tags LIKE '%addr:full%'
-                """).fetchone()[0]
+            required_tables = {"points", "multipolygons"}
+            missing_tables = required_tables - tables
 
-                print("MAP ADDRESS COUNT:", table, count)
+            if missing_tables:
+                print("У ФАЙЛІ КАРТИ НЕМАЄ ПОТРІБНИХ ТАБЛИЦЬ:", sorted(missing_tables))
+                return
 
-            # Приклади адрес у точках
-            points = db.execute("""
-                SELECT name, other_tags
-                FROM points
-                WHERE other_tags LIKE '%addr:housenumber%'
-                   OR other_tags LIKE '%addr:street%'
-                   OR other_tags LIKE '%addr:full%'
-                LIMIT 15
-            """).fetchall()
-
-            print("MAP ADDRESS POINTS:", points)
-
-            # Приклади адрес будівель
-            buildings = db.execute("""
-                SELECT name, building, other_tags
-                FROM multipolygons
-                WHERE other_tags LIKE '%addr:housenumber%'
-                   OR other_tags LIKE '%addr:street%'
-                   OR other_tags LIKE '%addr:full%'
-                LIMIT 15
-            """).fetchall()
-
-            print("MAP ADDRESS BUILDINGS:", buildings)
+        print("ФАЙЛ КАРТИ ГОТОВИЙ ✅")
 
     except Exception as error:
-        print("MAP GEOPACKAGE INSPECT ERROR:", repr(error))
+        print("ПОМИЛКА ПЕРЕВІРКИ ФАЙЛУ КАРТИ:", repr(error))
+
 
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
@@ -215,7 +195,7 @@ def init_map_db():
                 ADD COLUMN button_message_id INTEGER
             """)
 
-    print("MAP DATABASE READY ✅")
+    print("БАЗА ДАНИХ КАРТИ ГОТОВА ✅")
     
 # ================= ВИДАЛЕННЯ ПРОСТРОЧЕНОЇ КНОПКИ =================
 
@@ -1812,7 +1792,7 @@ async def start_map_server():
 
     await site.start()
 
-    print(f"MAP SERVER STARTED ON PORT {port} ✅")
+    print("СЕРВЕР КАРТИ ПРАЦЮЄ ✅")
 
     return runner
 
@@ -2293,7 +2273,7 @@ def main():
         group=1
     )
 
-    print("BOT STARTED ✅")
+    print("БОТ ПРАЦЮЄ ✅")
 
     app.run_polling(
         drop_pending_updates=True
