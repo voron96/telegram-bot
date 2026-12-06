@@ -1799,11 +1799,27 @@ async def geocode_address(request):
             normalized_full = normalize(full_name)
             latin_full = latin(full_name)
 
-            # Перевіряємо відповідність саме назви місця,
-            # а не випадкову схожість усієї адреси.
-            candidate_name = normalize(
-                name + " " + street
-            )
+            # Для пошуку вулиці перевіряємо саме поле вулиці.
+            # Якщо провайдер не заповнив street, приймаємо name
+            # лише тоді, коли сама назва явно позначена як вулиця.
+            street_candidate = street.strip()
+
+            if not street_candidate:
+                name_is_street = bool(
+                    re.search(
+                        r"\\b(вулиця|вул|улица|ул|street|str|"
+                        r"проспект|просп|avenue|бульвар|бул|"
+                        r"провулок|пров|lane|road|шосе)\\b",
+                        name.lower()
+                    )
+                )
+
+                if name_is_street:
+                    street_candidate = name
+                else:
+                    continue
+
+            candidate_name = normalize(street_candidate)
 
             requested_words = set(street_query.split())
             candidate_words = set(candidate_name.split())
@@ -1824,12 +1840,15 @@ async def geocode_address(request):
                         and requested_variant_words.issubset(candidate_words)
                     )
 
+                    similarity = SequenceMatcher(
+                        None,
+                        latin(requested_street),
+                        latin(candidate_name)
+                    ).ratio()
+
                     similar_name_match = (
-                        SequenceMatcher(
-                            None,
-                            latin(requested_street),
-                            latin(candidate_name)
-                        ).ratio() >= 0.78
+                        similarity >= 0.82
+                        and len(requested_variant_words) >= 2
                     )
 
                     if exact_name_match or similar_name_match:
