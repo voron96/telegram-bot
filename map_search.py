@@ -461,20 +461,20 @@ async def geocode_address(request):
             "левітана": "Лукрецька",
         }
 
+        # Спочатку шукаємо саме назву з оголошення.
+        # Чинну назву додаємо другим запитом, лише як альтернативу.
         current_street_name = KYIV_STREET_ALIASES.get(street_query)
+        current_street_query = (
+            normalize(current_street_name)
+            if current_street_name else ""
+        )
+
         if current_street_name:
-            old_query = query
-            if requested_house:
-                query = f"{current_street_name} {requested_house}, Київ"
-            else:
-                query = f"{current_street_name}, Київ"
-            query_norm = normalize(query)
-            street_query = normalize(current_street_name)
             print(
-                "СТАРУ НАЗВУ ВУЛИЦІ ЗАМІНЕНО НА ЧИННУ:",
-                old_query,
+                "ЗНАЙДЕНА МОЖЛИВА ЧИННА НАЗВА:",
+                street_query,
                 "->",
-                query
+                current_street_name
             )
 
         # Шукаємо тільки вказаний номер будинку.
@@ -521,6 +521,29 @@ async def geocode_address(request):
                 )
         else:
             search_queries = [query]
+
+        # Другий етап: запит за чинною назвою.
+        # Він не замінює початковий запит за старою назвою.
+        if current_street_name:
+            current_query = (
+                f"{current_street_name} {requested_house}, Київ"
+                if requested_house
+                else f"{current_street_name}, Київ"
+            )
+
+            if requested_house and house_variants:
+                for number in house_variants:
+                    alias_search_query = re.sub(
+                        re.escape(requested_house) + r"(?!\d)",
+                        number,
+                        current_query,
+                        count=1,
+                        flags=re.IGNORECASE
+                    )
+                    if alias_search_query not in search_queries:
+                        search_queries.append(alias_search_query)
+            elif current_query not in search_queries:
+                search_queries.append(current_query)
 
         print("АДРЕСА ДЛЯ ПОШУКУ:", query)
         print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
@@ -794,14 +817,28 @@ async def geocode_address(request):
                 for search_query in search_queries
             ]
 
-            # Nominatim викликаємо один раз, щоб пришвидшити пошук.
-            nominatim_task = search_nominatim(query)
+            # Nominatim перевіряє спочатку стару назву,
+            # а потім чинну назву, якщо вона відома.
+            nominatim_queries = [query]
+            if current_street_name:
+                current_query = (
+                    f"{current_street_name} {requested_house}, Київ"
+                    if requested_house
+                    else f"{current_street_name}, Київ"
+                )
+                if current_query not in nominatim_queries:
+                    nominatim_queries.append(current_query)
+
+            nominatim_tasks = [
+                search_nominatim(search_query)
+                for search_query in nominatim_queries
+            ]
 
             geo_results, photon_results, nominatim_results = (
                 await asyncio.gather(
                     asyncio.gather(*geo_tasks),
                     asyncio.gather(*photon_tasks),
-                    nominatim_task
+                    asyncio.gather(*nominatim_tasks)
                 )
             )
 
@@ -809,7 +846,8 @@ async def geocode_address(request):
             for provider_list in geo_results:
                 results.extend(provider_list)
 
-            results.extend(nominatim_results)
+            for provider_list in nominatim_results:
+                results.extend(provider_list)
 
             for provider_list in photon_results:
                 results.extend(provider_list)
@@ -917,6 +955,9 @@ async def geocode_address(request):
                 and not is_poi_query
             )
 
+            matched_old_name = False
+            matched_current_name = False
+
             if is_street_search:
                 exact_name_match = requested_words.issubset(
                     candidate_words
@@ -930,7 +971,30 @@ async def geocode_address(request):
                     ).ratio() >= 0.78
                 )
 
-                if not exact_name_match and not similar_name_match:
+                if current_street_query:
+                    current_words = set(current_street_query.split())
+                    exact_current_match = current_words.issubset(
+                        candidate_words
+                    )
+                    similar_current_match = (
+                        SequenceMatcher(
+                            None,
+                            latin(current_street_query),
+                            latin(candidate_name)
+                        ).ratio() >= 0.78
+                    )
+                else:
+                    exact_current_match = False
+                    similar_current_match = False
+
+                matched_old_name = (
+                    exact_name_match or similar_name_match
+                )
+                matched_current_name = (
+                    exact_current_match or similar_current_match
+                )
+
+                if not matched_old_name and not matched_current_name:
                     continue
 
             score = 0
@@ -978,16 +1042,36 @@ async def geocode_address(request):
                     street_latin = latin(street)
                     requested_latin = latin(street_query)
 
-                    if (
-                        requested_latin not in street_latin
-                        and street_latin not in requested_latin
-                        and SequenceMatcher(
+                    old_street_match = (
+                        requested_latin in street_latin
+                        or street_latin in requested_latin
+                        or SequenceMatcher(
                             None,
                             requested_latin,
                             street_latin
-                        ).ratio() < 0.65
-                    ):
+                        ).ratio() >= 0.65
+                    )
+
+                    current_latin = latin(current_street_query)
+                    current_street_match = bool(
+                        current_latin and (
+                            current_latin in street_latin
+                            or street_latin in current_latin
+                            or SequenceMatcher(
+                                None,
+                                current_latin,
+                                street_latin
+                            ).ratio() >= 0.65
+                        )
+                    )
+
+                    if not old_street_match and not current_street_match:
                         continue
+
+            if is_street_search and matched_current_name and not matched_old_name:
+                item["matched_via_old_name"] = True
+                item["old_street_name"] = street_query
+                item["current_street_name"] = current_street_name
 
             if is_metro_query:
                 metro_text = normalize(
