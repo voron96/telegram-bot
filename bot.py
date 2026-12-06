@@ -1453,6 +1453,28 @@ async def geocode_address(request):
                 if scoped_query not in search_queries:
                     search_queries.append(scoped_query)
 
+        # Якщо жоден із запитаних номерів не знайдеться,
+        # окремо шукаємо саму вулицю. Цей запит іде ПІСЛЯ
+        # точного та сусідніх номерів, але лишається в тому самому
+        # населеному пункті (за замовчуванням — тільки Київ).
+        if requested_house and house_match:
+            street_only_query = (
+                original_query[:house_match.start()] + " " +
+                original_query[house_match.end():]
+            )
+            street_only_query = re.sub(r"\s+", " ", street_only_query).strip()
+
+            if street_only_query:
+                if explicit_kyiv_city or explicit_kyiv_oblast or explicit_locality:
+                    street_only_scoped = street_only_query
+                else:
+                    street_only_scoped = (
+                        street_only_query + ", Київ, Україна"
+                    )
+
+                if street_only_scoped not in search_queries:
+                    search_queries.append(street_only_scoped)
+
         street_query_variants = []
         for source_query in source_variants:
             source_without_house = source_query
