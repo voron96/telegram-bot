@@ -1281,9 +1281,48 @@ async function searchAddress() {
       return cached.results;
     }
 
-    // Усі режими карти використовують один серверний пошук.
-    // На сервері застосовується словник і перевіряється регіон.
-    const allResults = await searchGeoapify(searchText);
+    // Режим перегляду використовує той самий серверний геокодер,
+    // що й автоматичне визначення адрес у повідомленнях бота.
+    // Для однословних назв додатково перевіряємо поширені відмінкові
+    // форми: наприклад, "Екскаваторну" -> "Екскаваторна".
+    const searchVariants = [searchText];
+    const oneWord = String(searchText || '').trim();
+
+    if (/^[а-яіїєґ]{8,}$/iu.test(oneWord)) {
+      const lower = oneWord.toLocaleLowerCase('uk-UA');
+      let nominative = '';
+
+      if (lower.endsWith('ну')) {
+        nominative = oneWord.slice(0, -1) + 'а';
+      } else if (lower.endsWith('ою')) {
+        nominative = oneWord.slice(0, -2) + 'а';
+      } else if (lower.endsWith('ої')) {
+        nominative = oneWord.slice(0, -2) + 'а';
+      } else if (lower.endsWith('ій')) {
+        nominative = oneWord.slice(0, -2) + 'а';
+      } else if (lower.endsWith('ю')) {
+        nominative = oneWord.slice(0, -1) + 'я';
+      } else if (lower.endsWith('у')) {
+        nominative = oneWord.slice(0, -1) + 'а';
+      } else if (lower.endsWith('і')) {
+        nominative = oneWord.slice(0, -1) + 'а';
+      }
+
+      if (
+        nominative &&
+        normalize(nominative) !== normalize(oneWord)
+      ) {
+        searchVariants.push(nominative);
+      }
+    }
+
+    const resultGroups = await Promise.all(
+      searchVariants.map(function(variant) {
+        return searchGeoapify(variant);
+      })
+    );
+
+    const allResults = resultGroups.flat();
 
     const uniqueResults = [];
     const seen = new Set();

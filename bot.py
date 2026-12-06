@@ -1502,6 +1502,39 @@ async def geocode_address(request):
         base_search_queries = []
         source_variants = dictionary_variants or [query]
 
+        # Підтримуємо відмінювання однословних назв вулиць.
+        # Наприклад: "Екскаваторну" -> "Екскаваторна".
+        # Додаємо варіант, не замінюючи початковий текст.
+        inflection_variants = []
+        for source_query in source_variants:
+            candidate = source_query.strip()
+            if not re.fullmatch(r"[а-яіїєґА-ЯІЇЄҐ]{8,}", candidate):
+                continue
+
+            lower_candidate = candidate.lower()
+            nominative = ""
+
+            if lower_candidate.endswith(("ну", "ту", "ду", "лу", "ру", "су", "зу")):
+                nominative = candidate[:-1] + "а"
+            elif lower_candidate.endswith(("ою", "ею")):
+                nominative = candidate[:-2] + "а"
+            elif lower_candidate.endswith("ої"):
+                nominative = candidate[:-2] + "а"
+            elif lower_candidate.endswith("ій"):
+                nominative = candidate[:-2] + "а"
+            elif lower_candidate.endswith("ю"):
+                nominative = candidate[:-1] + "я"
+            elif lower_candidate.endswith("і"):
+                nominative = candidate[:-1] + "а"
+
+            if (
+                nominative
+                and normalize(nominative) != normalize(candidate)
+                and nominative not in source_variants
+                and nominative not in inflection_variants
+            ):
+                inflection_variants.append(nominative)
+
         for source_index, source_query in enumerate(source_variants):
             if (
                 (explicit_kyiv_oblast or explicit_locality)
@@ -1510,22 +1543,30 @@ async def geocode_address(request):
                 # Старі назви київських вулиць не переносимо на область.
                 continue
 
-            if requested_house and house_variants:
-                for number in house_variants:
-                    candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\d)",
-                        number,
-                        source_query,
-                        count=1,
-                        flags=re.IGNORECASE
-                    )
+            candidate_source_queries = [source_query]
+
+            # Додаткові відмінкові форми додаємо до основного запиту,
+            # не змінюючи правила пошуку по Києву та області.
+            if source_index == 0:
+                candidate_source_queries.extend(inflection_variants)
+
+            for candidate_source_query in candidate_source_queries:
+                if requested_house and house_variants:
+                    for number in house_variants:
+                        candidate_query = re.sub(
+                            re.escape(requested_house) + r"(?!\d)",
+                            number,
+                            candidate_source_query,
+                            count=1,
+                            flags=re.IGNORECASE
+                        )
+                        base_search_queries.append(
+                            (source_index, candidate_query)
+                        )
+                else:
                     base_search_queries.append(
-                        (source_index, candidate_query)
+                        (source_index, candidate_source_query)
                     )
-            else:
-                base_search_queries.append(
-                    (source_index, source_query)
-                )
 
         search_queries = []
         for source_index, candidate_query in base_search_queries:
@@ -2043,9 +2084,19 @@ async def geocode_address(request):
                         latin(candidate_name)
                     ).ratio()
 
+                    single_word_street_match = (
+                        len(requested_variant_words) == 1
+                        and len(next(iter(requested_variant_words))) >= 8
+                        and len(candidate_words) == 1
+                        and similarity >= 0.88
+                    )
+
                     similar_name_match = (
-                        similarity >= 0.82
-                        and len(requested_variant_words) >= 2
+                        (
+                            similarity >= 0.82
+                            and len(requested_variant_words) >= 2
+                        )
+                        or single_word_street_match
                     )
 
                     if exact_name_match or similar_name_match:
