@@ -1858,7 +1858,11 @@ function findNearbyHouse(results, houseNumber) {
         // Якщо точного будинку немає,
         // окремо шукаємо сусідні номери.
 
-        if (!selectedPlace && /^\d+$/.test(requestedHouse)) {
+        if (
+          !shouldAutoSaveThisSearch &&
+          !selectedPlace &&
+          /^\d+$/.test(requestedHouse)
+        ) {
           const houseNumber = Number(requestedHouse);
 
           const nearbyNumbers = [
@@ -1877,8 +1881,8 @@ function findNearbyHouse(results, houseNumber) {
 
             setStatus('Шукаємо будинок №' + number + '...');
 
-            // Повторний пошук проходить через той самий серверний
-            // геокодер зі словником та фільтром Києва й області.
+            // Сусідні будинки дозволені лише для ручного пошуку.
+            // Автоматичне підтвердження оголошення їх не використовує.
             const nearbyResults = await searchAll(
               placeName + ' ' + number
             );
@@ -2201,15 +2205,13 @@ function findNearbyHouse(results, houseNumber) {
     // Автоматичне підтвердження результату з оголошення.
     // Якщо в запиті був номер будинку, не зберігаємо просто вулицю
     // замість не знайденого будинку.
-    const exactOrNearbyHouseFound = (
-      resultMessage.includes('точну адресу') ||
-      resultMessage.includes('найближчий будинок') ||
-      resultMessage.includes('Показано будинок')
+    const exactRequestedHouseFound = (
+      resultMessage.includes('точну адресу')
     );
 
     const safeToAutoSave = (
       !requestedHouse ||
-      exactOrNearbyHouseFound
+      exactRequestedHouseFound
     );
 
     if (
