@@ -440,9 +440,9 @@ async def add_pin_button(update, context):
                     detected,
                     flags=re.IGNORECASE
                 )
-                if detected_house and results[0].get("house_match") != "exact":
+                if detected_house and results[0].get("house_match") not in ("exact", "nearby"):
                     print(
-                        "AUTO MAP: точний номер будинку не знайдено; "
+                        "AUTO MAP: не знайдено точного або сусіднього номера; "
                         "мітку не створюю:",
                         detected_house.group(1)
                     )
@@ -1333,9 +1333,21 @@ async def geocode_address(request):
                 query_norm.replace(requested_house, " ")
             )
 
-        # Сервер шукає тільки точний номер.
-        # Сусідні номери — запасний крок лише в ручному пошуку карти.
-        house_variants = [requested_house] if requested_house else []
+        # Спочатку шукаємо точний номер, а якщо його немає —
+        # найближчі сусідні номери (до двох будинків в обидва боки).
+        house_variants = []
+        if requested_house:
+            house_variants.append(requested_house)
+
+            # Для простого числового номера шукаємо сусідні будинки.
+            # Складні номери на кшталт 15/2 або 15-А не змінюємо.
+            simple_house = re.fullmatch(r"(\\d{1,4})", requested_house)
+            if simple_house:
+                base_number = int(simple_house.group(1))
+                for distance in (1, 2):
+                    if base_number - distance > 0:
+                        house_variants.append(str(base_number - distance))
+                    house_variants.append(str(base_number + distance))
 
         # Формуємо пошукові варіанти зі словника.
         # Для загального пошуку окремо перевіряємо Київ і область.
@@ -1426,11 +1438,17 @@ async def geocode_address(request):
         print("РОЗПІЗНАНИЙ НОМЕР:", requested_house)
         print("ПОШУКОВІ ЗАПИТИ:", search_queries)
 
-        # Відповідність номера його пріоритету.
-        house_priority = {
-            number: index
-            for index, number in enumerate(house_variants)
-        }
+        # Відстань від шуканого номера: точний = 0,
+        # сусідні будинки ранжуються за реальною різницею номерів.
+        house_priority = {}
+        if requested_house:
+            for number in house_variants:
+                if number == requested_house:
+                    house_priority[number] = 0
+                elif number.isdigit() and requested_house.isdigit():
+                    house_priority[number] = abs(
+                        int(number) - int(requested_house)
+                    )
         
         is_metro_query = bool(
             re.search(r"\bметро\b", query_norm)
