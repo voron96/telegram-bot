@@ -2707,6 +2707,37 @@ async def find_location_in_announcement(text):
 
         if normalized_line in forbidden:
             continue
+
+        # 0. Старі назви вулиць зі словника розпізнаємо
+        # навіть без префікса «вул.» і без номера будинку.
+        for entry in load_street_dictionary().get("aliases", []):
+            old_name = str(entry.get("old_name") or "").strip()
+            if not old_name:
+                continue
+
+            old_pattern = (
+                r"(?<!\\w)" + re.escape(norm(old_name)) + r"(?!\\w)"
+            )
+            if not re.search(old_pattern, normalized_line):
+                continue
+
+            targets = entry.get("new_names") or []
+            single_target = str(entry.get("new_name") or "").strip()
+            if single_target:
+                targets = [single_target]
+
+            targets = [
+                str(target).strip()
+                for target in targets
+                if str(target).strip()
+            ]
+
+            # Однозначне перейменування шукаємо за новою назвою.
+            # Неоднозначну стару назву залишаємо старою:
+            # подальша перевірка не дозволить автоматично вгадати вулицю.
+            dictionary_name = targets[0] if len(targets) == 1 else old_name
+            add(fallback_candidates, "street", dictionary_name)
+
         
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
