@@ -166,11 +166,11 @@ async function searchAddress() {
   // не видаючи відсутній запис за знайдену адресу.
   async function searchKyivBuildingDatabase(searchText) {
     const withoutCity = String(searchText || '')
-      .replace(/,?\\s*Київ\\s*$/iu, '')
+      .replace(/,?\s*Київ\s*$/iu, '')
       .trim();
 
     const match = withoutCity.match(
-      /(?:^|\\s)(\\d+[а-яa-z]?(?:[-/]\\d+[а-яa-z]?)?)(?:\\s*к\\.?\\s*\\d+)?$/iu
+      /(?:^|\s)(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)(?:\s*к\.?\s*\d+)?$/iu
     );
 
     if (!match) return [];
@@ -181,18 +181,19 @@ async function searchAddress() {
 
     const escapeSql = value => String(value).replace(/'/g, "''");
     const streetSql = escapeSql(street);
-    const houseSql = escapeSql(house);
+    const houseSql = escapeSql(match[1]);
 
+    // Layer 0 — точковий шар «Повна адреса (геокодер)».
+    // ukrnamef — повна українська назва вулиці,
+    // addrnumb1 — номер первинного об'єкта адресації.
     const where =
-      "street_name = '" + streetSql + "' AND (" +
-      "addrnumbt = '" + houseSql + "' OR " +
-      "num_addr = '" + houseSql + "')";
+      "ukrnamef = '" + streetSql + "' AND " +
+      "addrnumb1 = '" + houseSql + "'";
 
     const params = new URLSearchParams({
       where,
-      outFields: 'street_name,addrnumbt,num_addr,prefix_addr,district',
+      outFields: 'ukrnamef,addrnumb1,full_addr,full_addr_short,district1,addrcond,buildcode,addrcode',
       returnGeometry: 'true',
-      returnCentroid: 'true',
       outSR: '4326',
       resultRecordCount: '20',
       f: 'json'
@@ -200,7 +201,7 @@ async function searchAddress() {
 
     const endpoint =
       'https://gisserver-stage.kyivcity.gov.ua/mayno/rest/services/' +
-      'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8_%D0%BF%D0%BE%D0%BB%D1%96/' +
+      'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/' +
       'MapServer/0/query?';
 
     try {
@@ -212,12 +213,12 @@ async function searchAddress() {
 
       return data.features.map(feature => {
         const a = feature.attributes || {};
-        const returnedStreet = String(a.street_name || '').trim();
-        const returnedHouse = String(
-          a.num_addr || a.addrnumbt || ''
-        ).toLocaleLowerCase('uk-UA').trim();
+        const returnedStreet = String(a.ukrnamef || '').trim();
+        const returnedHouse = String(a.addrnumb1 || '')
+          .toLocaleLowerCase('uk-UA')
+          .trim();
 
-        // Повторно перевіряємо точну вулицю й номер на клієнті.
+        // Жодного приблизного збігу: тільки точна вулиця й номер.
         if (
           normalize(returnedStreet) !== normalize(street) ||
           returnedHouse !== house
@@ -225,32 +226,27 @@ async function searchAddress() {
           return null;
         }
 
-        const center = feature.geometry && feature.geometry.centroid;
-        if (!center) return null;
+        const point = feature.geometry;
+        if (!point || point.x == null || point.y == null) return null;
 
-        const lat = Number(center.y);
-        const lon = Number(center.x);
+        const lon = Number(point.x);
+        const lat = Number(point.y);
         if (!validCoordinates(lat, lon)) return null;
-
-        const fullHouse = [
-          a.prefix_addr || '',
-          returnedHouse
-        ].filter(Boolean).join('');
 
         return {
           lat,
           lon,
-          label: [returnedStreet, fullHouse, 'Київ'].filter(Boolean).join(', '),
+          label: String(a.full_addr || a.full_addr_short || [returnedStreet, returnedHouse, 'Київ'].join(', ')),
           name: returnedStreet,
           street: returnedStreet,
           housenumber: returnedHouse,
           city: 'Київ',
-          suburb: a.district || '',
-          source: 'kyiv-gis-building-database'
+          suburb: a.district1 || '',
+          source: 'kyiv-gis-exact-address-point'
         };
       }).filter(Boolean);
     } catch (error) {
-      console.warn('Kyiv building database search error:', error);
+      console.warn('Kyiv exact address GIS search error:', error);
       return [];
     }
   }
