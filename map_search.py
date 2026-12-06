@@ -999,6 +999,11 @@ async def geocode_address(request):
 
             score = 0
 
+            # Якщо геокодер знайшов чинну назву за старою,
+            # даємо цьому підтвердженому збігу достатній пріоритет.
+            if is_street_search and matched_current_name:
+                score += 80
+
             if query_norm and query_norm in normalized_full:
                 score += 100
 
