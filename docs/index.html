@@ -1271,19 +1271,11 @@ async function searchAddress() {
       return cached.results;
     }
 
-    // Усі три сервіси запускаються паралельно.
+    // ЄДИНИЙ ПОШУК КАРТИ.
+    // Railway API сам об'єднує джерела геокодування.
+    // Не запускаємо ті самі сервіси вдруге з браузера.
 
-    const responses = await Promise.all([
-      searchGeoapify(searchText),
-      searchNominatim(searchText),
-      searchPhoton(searchText)
-    ]);
-
-    const allResults = [
-      ...responses[0],
-      ...responses[1],
-      ...responses[2]
-    ];
+    const allResults = await searchGeoapify(searchText);
 
     // Прибираємо дублікати, але зберігаємо
     // додаткові дані з усіх трьох джерел.
@@ -1864,16 +1856,11 @@ function findNearbyHouse(results, houseNumber) {
 
             setStatus('Шукаємо будинок №' + number + '...');
 
-            // Робимо окремі запити до Geoapify та Photon.
-            const nearbyResponses = await Promise.all([
-              searchGeoapify(placeName + ' ' + number + ', Київ'),
-              searchPhoton(placeName + ' ' + number + ', Київ')
-            ]);
-
-            const nearbyResults = [
-              ...nearbyResponses[0],
-              ...nearbyResponses[1]
-            ];
+            // Повторний пошук сусіднього номера також іде
+            // тільки через єдиний API пошуку карти.
+            const nearbyResults = await searchGeoapify(
+              placeName + ' ' + number + ', Київ'
+            );
 
             selectedPlace = findExactHouse(
               nearbyResults,
