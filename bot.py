@@ -1464,7 +1464,7 @@ async def geocode_address(request):
             source_without_house = source_query
             if requested_house:
                 source_house_match = re.search(
-                    r"(?<!\\d)(\\d{1,4}(?:[-/]\\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\\d)",
+                    r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
                     source_query,
                     flags=re.IGNORECASE
                 )
