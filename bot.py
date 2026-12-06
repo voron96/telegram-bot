@@ -2729,9 +2729,25 @@ async def find_location_in_announcement(text):
             if not old_name:
                 continue
 
-            old_pattern = (
-                r"(?<!\w)" + re.escape(norm(old_name)) + r"(?!\w)"
-            )
+            normalized_old = norm(old_name)
+            old_words = normalized_old.split()
+            if (
+                len(old_words) == 1
+                and len(old_words[0]) >= 5
+                and old_words[0].endswith(("а", "я"))
+            ):
+                old_stem = re.escape(old_words[0][:-1])
+                old_pattern = (
+                    r"(?<!\w)" + old_stem
+                    + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
+                )
+            else:
+                old_pattern = (
+                    r"(?<!\w)"
+                    + r"\s+".join(re.escape(word) for word in old_words)
+                    + r"(?!\w)"
+                )
+
             if not re.search(old_pattern, normalized_line):
                 continue
 
