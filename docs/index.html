@@ -985,7 +985,7 @@ async function searchAddress() {
 
   // Визначаємо, чи введено номер будинку.
   const houseMatch = query.match(
-    /(?:^|\\s)(\\d+[а-яa-z]?(?:\\/\\d+[а-яa-z]?)?)(?=\\s*(?:,|$))/i
+    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*(?:,|$))/i
   );
 
   const requestedHouse = houseMatch
@@ -998,7 +998,7 @@ async function searchAddress() {
     const beforeHouse = query.slice(0, houseMatch.index).trim();
     const afterHouse = query
       .slice(houseMatch.index + houseMatch[0].length)
-      .replace(/^[,\\s]+/, '')
+      .replace(/^[,\s]+/, '')
       .trim();
 
     placeName = [beforeHouse, afterHouse]
