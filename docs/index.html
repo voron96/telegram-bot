@@ -1059,7 +1059,7 @@ async function searchAddress() {
 
         const formattedMatch = String(
           item.formatted || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+        ).match(/\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?/i);
 
         const houseNumber =
           directHouse ||
@@ -1812,29 +1812,10 @@ function findNearbyHouse(results, houseNumber) {
         resultMessage = '✅ Знайдено точну адресу:';
 
       } else {
-        // Якщо номер містить літеру або частину через /,
-        // пробуємо знайти основний номер.
-
-        const baseMatch = requestedHouse.match(/^(\d+)/);
-        const baseHouse = baseMatch ? baseMatch[1] : '';
-
-        if (baseHouse && baseHouse !== requestedHouse) {
-          const baseResults = await searchAll(
-            placeName + ' ' + baseHouse + ', Київ'
-          );
-
-          selectedPlace = findExactHouse(
-            baseResults,
-            baseHouse
-          );
-
-          if (selectedPlace) {
-            resultMessage =
-              '⚠️ Точний номер не знайдено. Показано будинок ' +
-              baseHouse + ':';
-          }
-        }
-
+        // Для складних номерів (15-А, 15/2) не підміняємо
+        // адресу будинком 15: це може вказати не на той під'їзд
+        // або корпус. Для них потрібен точний збіг.
+        
         // Якщо точного будинку немає,
         // окремо шукаємо сусідні номери.
 
