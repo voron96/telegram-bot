@@ -390,6 +390,17 @@ async def add_pin_button(update, context):
                     flags=re.IGNORECASE
                 )
 
+                # Автоматична мітка вакансії дозволена лише для
+                # конкретного будинку. Назва вулиці без номера
+                # не дає права ставити мітку на її умовний центр.
+                if not detected_house:
+                    print(
+                        "AUTO MAP: точний номер будинку не вказаний; "
+                        "автоматичну мітку не створюю:",
+                        detected
+                    )
+                    return
+
                 try:
                     async with aiohttp.ClientSession(timeout=timeout) as session:
                         async with session.get(
@@ -1432,17 +1443,18 @@ async def geocode_address(request):
 
         search_queries = []
         for source_index, candidate_query in base_search_queries:
-            if explicit_kyiv_city:
-                scoped_queries = [candidate_query]
-            elif explicit_kyiv_oblast or explicit_locality:
-                scoped_queries = [candidate_query]
-            elif source_index > 0:
-                # Відповідники перейменованих вулиць застосовуються лише в Києві.
+            if source_index > 0:
+                # Словникові відповідники перейменованих вулиць
+                # завжди шукаємо тільки в Києві.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна"
                 ]
+            elif explicit_kyiv_city:
+                scoped_queries = [candidate_query]
+            elif explicit_kyiv_oblast or explicit_locality:
+                scoped_queries = [candidate_query]
             else:
-                # Базовий пошук карти охоплює Київ і Київську область.
+                # Ручний пошук карти охоплює Київ і Київську область.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна",
                     candidate_query + ", Київська область, Україна"
