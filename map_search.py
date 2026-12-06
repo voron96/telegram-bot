@@ -12,11 +12,13 @@ import regex as re
 import aiohttp
 import json
 import sqlite3
+from functools import lru_cache
 
 from difflib import SequenceMatcher
 from aiohttp import web
 
 
+@lru_cache(maxsize=1)
 def load_street_name_dictionary():
     """Завантажує єдиний словник старих і чинних назв вулиць."""
     dictionary_path = os.path.join(
@@ -35,6 +37,7 @@ def load_street_name_dictionary():
     return {"aliases": []}
 
 
+@lru_cache(maxsize=1)
 def load_geopackage_street_names(database_path=None):
     """Завантажує повний перелік актуальних назв вулиць з локальної OSM-бази."""
     database_path = database_path or os.getenv(
@@ -99,6 +102,7 @@ def load_geopackage_street_names(database_path=None):
     return sorted(names, key=str.casefold)
 
 
+@lru_cache(maxsize=1)
 def get_street_dictionary_names():
     """Повертає псевдоніми та всі актуальні назви вулиць із GeoPackage."""
     names = []
