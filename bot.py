@@ -1759,6 +1759,15 @@ async def geocode_address(request):
         return web.json_response({
             "results": ranked[:30]
         })
+        
+    except Exception as error:
+        print("GEOCODING SEARCH ERROR:", repr(error))
+
+        return web.json_response(
+            {"error": "Не вдалося виконати пошук"},
+            status=500
+        )
+        
 
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
