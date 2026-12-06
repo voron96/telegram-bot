@@ -1015,10 +1015,11 @@ async function searchAddress() {
   }
 
   // --------------------------------------------------
-  // 3. GEOAPIFY ЧЕРЕЗ RAILWAY
-  // --------------------------------------------------
+  // 3. ЄДИНИЙ ПОШУК ЧЕРЕЗ СЕРВЕРНИЙ МОДУЛЬ map_search.py
+  // Усі геокодери, словник старих назв вулиць і ранжування
+  // працюють на сервері. Mini App лише отримує та показує результат.
 
-  async function searchGeoapify(searchText) {
+  async function searchServer(searchText) {
     try {
       const params = new URLSearchParams({
         text: searchText
@@ -1035,228 +1036,36 @@ async function searchAddress() {
       const data = await response.json();
 
       return (data.results || []).map(function(item) {
-
-        // Окремо перевіряємо кожне поле,
-        // щоб не втратити номер будинку.
-
-        const directHouse = String(
-          item.housenumber || ''
-        ).trim();
-
-        const lineMatch = String(
-          item.address_line1 || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
-
-        const formattedMatch = String(
-          item.formatted || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
-
-        const houseNumber =
-          directHouse ||
-          (lineMatch ? lineMatch[0] : '') ||
-          (formattedMatch ? formattedMatch[0] : '');
-
         return {
           lat: Number(item.lat),
           lon: Number(item.lon),
-
-          label: item.formatted || searchText,
-
+          label: item.formatted || item.name || searchText,
           name: item.name || '',
           street: item.street || '',
-
-          housenumber: houseNumber.toLowerCase(),
-
+          housenumber: String(item.housenumber || '').toLowerCase(),
           city: item.city || '',
           state: item.state || '',
           county: item.county || '',
           suburb: item.suburb || '',
-
           resultType: item.result_type || '',
           objectClass: item.category || '',
           addressType: item.address_type || '',
-
-          source: 'geoapify'
-        };
-
-      }).filter(function(item) {
-        return validCoordinates(item.lat, item.lon);
-      });
-
-    } catch (error) {
-      console.warn('Geoapify search error:', error);
-      return [];
-    }
-  }
-  
-  // --------------------------------------------------
-  // 4. NOMINATIM
-  // --------------------------------------------------
-
-  async function searchNominatim(searchText) {
-    try {
-      const params = new URLSearchParams({
-        q: searchText + ', Україна',
-        format: 'jsonv2',
-        addressdetails: '1',
-        namedetails: '1',
-        extratags: '1',
-        limit: '20',
-        countrycodes: 'ua',
-        bounded: '1',
-        viewbox: '29.15,51.85,32.25,49.15',
-        'accept-language': 'uk'
-      });
-
-      const response = await fetch(
-        'https://nominatim.openstreetmap.org/search?' +
-        params.toString()
-      );
-
-      if (!response.ok) {
-        return [];
-      }
-
-      const data = await response.json();
-
-      return data.map(function(item) {
-        const address = item.address || {};
-        const extra = item.extratags || {};
-
-        return {
-          lat: Number(item.lat),
-          lon: Number(item.lon),
-
-          label: item.display_name || searchText,
-
-          name:
-            item.name ||
-            (item.namedetails && item.namedetails.name) ||
-            '',
-
-          street:
-            address.road ||
-            address.pedestrian ||
-            address.residential ||
-            address.street ||
-            '',
-
-          housenumber: String(
-            address.house_number || ''
-          ).toLowerCase(),
-
-          city:
-            address.city ||
-            address.town ||
-            address.village ||
-            address.municipality ||
-            '',
-
-          state: address.state || '',
-          county: address.county || '',
-
-          suburb:
-            address.suburb ||
-            address.city_district ||
-            '',
-
-          resultType: item.type || '',
-          objectClass: item.class || '',
-          addressType: item.addresstype || '',
-
-          extraTags: extra,
-
-          source: 'nominatim'
+          rank: Number(item.rank || 0),
+          source: item.source || 'server'
         };
       }).filter(function(item) {
         return validCoordinates(item.lat, item.lon);
       });
 
     } catch (error) {
-      console.warn('Nominatim search error:', error);
+      console.warn('Server map search error:', error);
       return [];
     }
   }
 
   // --------------------------------------------------
-  // 5. PHOTON
+  // 6. ЄДИНИЙ ПОШУК І КЕШ РЕЗУЛЬТАТІВ
   // --------------------------------------------------
-
-  async function searchPhoton(searchText) {
-    try {
-      const params = new URLSearchParams({
-        q: searchText,
-        lat: '50.4501',
-        lon: '30.5234',
-        limit: '20',
-        lang: 'default',
-        countrycode: 'UA',
-        bbox: '29.15,49.15,32.25,51.85'
-      });
-
-      const response = await fetch(
-        'https://photon.komoot.io/api/?' +
-        params.toString()
-      );
-
-      if (!response.ok) {
-        return [];
-      }
-
-      const data = await response.json();
-
-      return (data.features || []).map(function(feature) {
-        const coordinates = feature.geometry.coordinates;
-        const p = feature.properties || {};
-
-        return {
-          lat: Number(coordinates[1]),
-          lon: Number(coordinates[0]),
-
-          label: [
-            p.name,
-            p.street,
-            p.city,
-            p.locality,
-            p.district,
-            p.country
-          ].filter(Boolean).join(', '),
-
-          name: p.name || '',
-          street: p.street || '',
-
-          housenumber: String(
-            p.housenumber || ''
-          ).toLowerCase(),
-
-          city: p.city || p.locality || '',
-          state: p.state || '',
-          county: p.county || '',
-          suburb: p.district || '',
-
-          resultType: p.osm_value || '',
-          objectClass: p.osm_key || '',
-
-          source: 'photon'
-        };
-      }).filter(function(item) {
-        return validCoordinates(item.lat, item.lon);
-      });
-
-    } catch (error) {
-      console.warn('Photon search error:', error);
-      return [];
-    }
-  }
-
-  
-  // --------------------------------------------------
-  // 6. ШВИДКИЙ ПОШУК У ТРЬОХ ДЖЕРЕЛАХ ОДНОЧАСНО
-  // --------------------------------------------------
-
-  // Кеш діє протягом цієї сесії карти.
-  // Повторний пошук тієї самої назви не робить
-  // три нові мережеві запити.
 
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
@@ -1264,63 +1073,13 @@ async function searchAddress() {
   async function searchAll(searchText) {
     const cacheKey = normalize(searchText);
     const now = Date.now();
-
     const cached = cache.get(cacheKey);
 
     if (cached && now - cached.time < 120000) {
       return cached.results;
     }
 
-    // Усі три сервіси запускаються паралельно.
-
-    const responses = await Promise.all([
-      searchGeoapify(searchText),
-      searchNominatim(searchText),
-      searchPhoton(searchText)
-    ]);
-
-    const allResults = [
-      ...responses[0],
-      ...responses[1],
-      ...responses[2]
-    ];
-
-    // Прибираємо дублікати, але зберігаємо
-    // додаткові дані з усіх трьох джерел.
-
-    const uniqueResults = [];
-    const seen = new Map();
-
-    for (const item of allResults) {
-      const key =
-        item.lat.toFixed(5) + ',' +
-        item.lon.toFixed(5);
-
-      if (!seen.has(key)) {
-        seen.set(key, uniqueResults.length);
-        uniqueResults.push({ ...item });
-      } else {
-        const existing = uniqueResults[seen.get(key)];
-
-        for (const field of Object.keys(item)) {
-          const oldValue = existing[field];
-          const newValue = item[field];
-
-          if (
-            (oldValue === undefined ||
-             oldValue === null ||
-             oldValue === '') &&
-            newValue !== undefined &&
-            newValue !== null &&
-            newValue !== ''
-          ) {
-            existing[field] = newValue;
-          }
-        }
-      }
-    }
-
-    // Обмежуємо розмір кешу.
+    const uniqueResults = await searchServer(searchText);
 
     if (cache.size > 60) {
       const firstKey = cache.keys().next().value;
@@ -1335,7 +1094,6 @@ async function searchAddress() {
     return uniqueResults;
   }
 
-  // --------------------------------------------------
   // 7. ПОРІВНЯННЯ НАЗВ
   // --------------------------------------------------
 
