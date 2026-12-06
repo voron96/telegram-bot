@@ -1665,54 +1665,10 @@ async function searchAddress() {
       return cached.results;
     }
 
-    // Усі три сервіси запускаються паралельно.
+    // Усі джерела пошуку та ранжування працюють на сервері.
+    // Mini App отримує вже об'єднані результати через один API.
 
-    const responses = await Promise.all([
-      searchGeoapify(searchText),
-      searchNominatim(searchText),
-      searchPhoton(searchText)
-    ]);
-
-    const allResults = [
-      ...responses[0],
-      ...responses[1],
-      ...responses[2]
-    ];
-
-    // Прибираємо дублікати, але зберігаємо
-    // додаткові дані з усіх трьох джерел.
-
-    const uniqueResults = [];
-    const seen = new Map();
-
-    for (const item of allResults) {
-      const key =
-        item.lat.toFixed(5) + ',' +
-        item.lon.toFixed(5);
-
-      if (!seen.has(key)) {
-        seen.set(key, uniqueResults.length);
-        uniqueResults.push({ ...item });
-      } else {
-        const existing = uniqueResults[seen.get(key)];
-
-        for (const field of Object.keys(item)) {
-          const oldValue = existing[field];
-          const newValue = item[field];
-
-          if (
-            (oldValue === undefined ||
-             oldValue === null ||
-             oldValue === '') &&
-            newValue !== undefined &&
-            newValue !== null &&
-            newValue !== ''
-          ) {
-            existing[field] = newValue;
-          }
-        }
-      }
-    }
+    const uniqueResults = await searchGeoapify(searchText);
 
     // Обмежуємо розмір кешу.
 
@@ -2291,15 +2247,9 @@ function findNearbyHouse(results, houseNumber) {
             setStatus('Шукаємо будинок №' + number + '...');
 
             // Робимо окремі запити до Geoapify та Photon.
-            const nearbyResponses = await Promise.all([
-              searchGeoapify(placeName + ' ' + number + ', Київ'),
-              searchPhoton(placeName + ' ' + number + ', Київ')
-            ]);
-
-            const nearbyResults = [
-              ...nearbyResponses[0],
-              ...nearbyResponses[1]
-            ];
+            const nearbyResults = await searchGeoapify(
+              placeName + ' ' + number + ', Київ'
+            );
 
             selectedPlace = findExactHouse(
               nearbyResults,
