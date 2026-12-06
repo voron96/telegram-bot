@@ -55,12 +55,12 @@ class StreetDictionaryTests(unittest.TestCase):
     def test_announcement_parser_recognizes_bare_dictionary_street(self):
         result = asyncio.run(self.find_location("Екскаваторна"))
         self.assertTrue(result)
-        self.assertEqual(result[0], "Екскаваторна")
+        self.assertEqual(result[0], "Екскаваторна, Київ")
 
     def test_announcement_parser_recognizes_dictionary_street_with_house(self):
         result = asyncio.run(self.find_location("вул. Екскаваторна 15"))
         self.assertTrue(result)
-        self.assertEqual(result[0], "Екскаваторна 15")
+        self.assertEqual(result[0], "Екскаваторна 15, Київ")
 
 
 if __name__ == "__main__":
