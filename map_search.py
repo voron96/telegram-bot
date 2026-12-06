@@ -1241,8 +1241,11 @@ async def find_location_in_announcement(text):
         # Беремо лише одне слово, щоб не сплутати з описом роботи.
         if (
             len(normalized_line.split()) == 1
-            and len(normalized_line) >= 6
-            and not re.search(r"\\d", prepared)
+            and len(normalized_line) >= 7
+            and re.fullmatch(
+                r"[а-яіїєґ]+(?:івська|ївська|евська|ська|цька|ова|ева|ина|іна)",
+                normalized_line
+            )
             and normalized_line not in forbidden
         ):
             add(fallback_candidates, "street", prepared)
