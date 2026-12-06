@@ -488,9 +488,18 @@ async def geocode_address(request):
 
             # Перевіряємо відповідність саме назви місця,
             # а не випадкову схожість усієї адреси.
-            candidate_name = normalize(
-                name + " " + street
-            )
+            # Для пошуку з населеним пунктом враховуємо
+            # не лише назву вулиці, а й місто/район у результаті.
+            # Інакше запит "вулиця + Бровари" відкидає
+            # правильну адресу, бо "Бровари" немає в назві вулиці.
+            candidate_name = normalize(" ".join([
+                name,
+                street,
+                city,
+                item.get("suburb") or "",
+                item.get("county") or "",
+                item.get("state") or ""
+            ]))
 
             requested_words = set(street_query.split())
             candidate_words = set(candidate_name.split())
@@ -557,16 +566,18 @@ async def geocode_address(request):
                 item["house_priority"] = number_position
 
                 if street_query:
-                    street_latin = latin(street)
+                    # Порівнюємо з повною назвою кандидата,
+                    # бо запит може містити ще й населений пункт.
+                    candidate_latin = latin(candidate_name)
                     requested_latin = latin(street_query)
 
                     if (
-                        requested_latin not in street_latin
-                        and street_latin not in requested_latin
+                        requested_latin not in candidate_latin
+                        and candidate_latin not in requested_latin
                         and SequenceMatcher(
                             None,
                             requested_latin,
-                            street_latin
+                            candidate_latin
                         ).ratio() < 0.65
                     ):
                         continue
