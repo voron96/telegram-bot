@@ -1295,7 +1295,7 @@ def normalize_house_number(value):
     )
     # 15-А та 15А — однаковий номер; 15/2 і 15-2 лишаються різними.
     return re.sub(
-        r"(?<=\\d)-(?=[a-zа-яіїєґ]\\b)",
+        r"(?<=\d)-(?=[a-zа-яіїєґ]\b)",
         "",
         normalized,
         flags=re.IGNORECASE
