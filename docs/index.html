@@ -985,7 +985,7 @@ async function searchAddress() {
 
   // Визначаємо, чи введено номер будинку.
   const houseMatch = query.match(
-    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*(?:,|$))/i
+    /(?:^|\s)(\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?)(?=\s*(?:,|$))/i
   );
 
   const requestedHouse = houseMatch
@@ -1055,7 +1055,7 @@ async function searchAddress() {
 
         const lineMatch = String(
           item.address_line1 || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+        ).match(/\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?/i);
 
         const formattedMatch = String(
           item.formatted || ''
@@ -1656,14 +1656,20 @@ async function searchAddress() {
   // 14. ПОШУК БУДИНКУ
   // --------------------------------------------------
 
-function findExactHouse(results, houseNumber) {
-  const wantedNumber = String(houseNumber)
+function normalizeHouseNumber(value) {
+  return String(value || '')
     .toLowerCase()
+    .replace(/[‐‑‒–—]/g, '-')
+    .replace(/\s+/g, '')
     .trim();
+}
+
+function findExactHouse(results, houseNumber) {
+  const wantedNumber = normalizeHouseNumber(houseNumber);
 
   const matches = results.filter(function(item) {
     return (
-      String(item.housenumber || '').toLowerCase().trim() === wantedNumber &&
+      normalizeHouseNumber(item.housenumber) === wantedNumber &&
       (
         nameMatches(item.street, placeName) ||
         nameMatches(item.name, placeName) ||
