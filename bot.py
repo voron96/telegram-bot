@@ -581,11 +581,21 @@ async def add_pin_button(update, context):
                     )
                 ]])
 
-                await context.bot.edit_message_reply_markup(
-                    chat_id=msg.chat_id,
-                    message_id=sent.message_id,
-                    reply_markup=view_keyboard
-                )
+                try:
+                    await context.bot.edit_message_reply_markup(
+                        chat_id=msg.chat_id,
+                        message_id=sent.message_id,
+                        reply_markup=view_keyboard
+                    )
+                except Exception as edit_error:
+                    # Маркер уже збережений у базі.
+                    # Якщо службове повідомлення з кнопкою видалили,
+                    # це не повинно позначати успішне збереження як помилку.
+                    print(
+                        "AUTO MAP: маркер збережено, але кнопку "
+                        "не вдалося оновити:",
+                        repr(edit_error)
+                    )
 
                 print(
                     "AUTO MAP MARKER SAVED:",
