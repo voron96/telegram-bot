@@ -1399,7 +1399,7 @@ async def geocode_address(request):
             street_source = re.sub(
                 re.escape(requested_locality_name),
                 " ",
-                original_query,
+                query,
                 count=1,
                 flags=re.IGNORECASE
             )
@@ -1414,9 +1414,8 @@ async def geocode_address(request):
 
         base_search_queries = []
 
-        # Використовуємо тільки назву, яку ввів користувач.
-        # Словникові перейменування вимкнені, щоб не підміняти
-        # одну вулицю іншою навіть у межах того самого міста.
+        # Після однозначної заміни словником шукаємо чинну назву.
+        # Неоднозначні старі назви словник не підміняє.
         source_variants = [query]
         dictionary_variants = []
 
@@ -1466,10 +1465,8 @@ async def geocode_address(request):
                 if scoped_query not in search_queries:
                     search_queries.append(scoped_query)
 
-        # Якщо жоден із запитаних номерів не знайдеться,
-        # окремо шукаємо саму вулицю. Цей запит іде ПІСЛЯ
-        # точного та сусідніх номерів, але лишається в тому самому
-        # населеному пункті (за замовчуванням — тільки Київ).
+        # Якщо жоден номер не знайдеться, окремо шукаємо вулицю
+        # в тому самому населеному пункті та з тим самим режимом області.
         if requested_house and house_match:
             mapped_house_match = re.search(
                 r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
