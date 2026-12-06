@@ -1148,7 +1148,7 @@ def get_street_name_variants(query):
         if not old_name:
             continue
 
-        pattern = r"(?<!\\w)" + re.escape(old_name) + r"(?!\\w)"
+        pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
         if not re.search(pattern, original, flags=re.IGNORECASE):
             continue
 
@@ -1235,9 +1235,9 @@ async def geocode_address(request):
             value = re.sub(r"[’'`]", "", value)
             value = re.sub(r"[‐‑‒–—-]", " ", value)
             value = re.sub(
-                r"\\b(київська\\s+область|киевская\\s+область|"
-                r"kyiv\\s+oblast|kyiv\\s+region|"
-                r"київ|киев|kyiv|kiev|україна|ukraine)\\b",
+                r"\b(київська\s+область|киевская\s+область|"
+                r"kyiv\s+oblast|kyiv\s+region|"
+                r"київ|киев|kyiv|kiev|україна|ukraine)\b",
                 " ",
                 value
             )
@@ -1320,22 +1320,22 @@ async def geocode_address(request):
         # Для загального пошуку окремо перевіряємо Київ і область.
         explicit_kyiv_oblast = bool(
             re.search(
-                r"(київська|киевская)\\s+область|kyiv\\s+oblast|kyiv\\s+region",
+                r"(київська|киевская)\s+область|kyiv\s+oblast|kyiv\s+region",
                 original_query.lower()
             )
         )
         explicit_kyiv_city = bool(
             re.search(
-                r"\\b(київ|киев|kyiv|kiev)\\b",
+                r"\b(київ|киев|kyiv|kiev)\b",
                 original_query.lower()
             )
         ) and not explicit_kyiv_oblast
 
         known_locality_pattern = (
-            r"\\b(бориспіль|борисполь|бровари|буча|ірпінь|ирпень|"
+            r"\b(бориспіль|борисполь|бровари|буча|ірпінь|ирпень|"
             r"вишневе|васильків|васильков|обухів|обухов|вишгород|"
             r"боярка|гостомель|коцюбинське|чабани|крюківщина|"
-            r"білогородка|гатне|хотів|макарів|калинівка|щасливе)\\b"
+            r"білогородка|гатне|хотів|макарів|калинівка|щасливе)\b"
         )
         explicit_locality = bool(
             re.search(known_locality_pattern, original_query.lower())
@@ -1348,7 +1348,7 @@ async def geocode_address(request):
             if requested_house and house_variants:
                 for number in house_variants:
                     candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\\d)",
+                        re.escape(requested_house) + r"(?!\d)",
                         number,
                         source_query,
                         count=1,
@@ -1728,9 +1728,9 @@ async def geocode_address(request):
 
             # Місто Київ: поле міста або адміністративний регіон Kyiv City.
             is_kyiv_city = bool(
-                re.search(r"\\b(київ|киев|kyiv|kiev)\\b", city)
+                re.search(r"\b(київ|киев|kyiv|kiev)\b", city)
                 or re.search(
-                    r"(київ|киев|kyiv|kiev)(\\s+місто|\\s+city)",
+                    r"(київ|киев|kyiv|kiev)(\s+місто|\s+city)",
                     state
                 )
             )
@@ -1738,8 +1738,8 @@ async def geocode_address(request):
             # Київська область: назва області в state або повній адресі.
             is_kyiv_oblast = bool(
                 re.search(
-                    r"(київська|киевская)\\s+область|"
-                    r"kyiv(ska)?\\s+oblast|kyiv\\s+region",
+                    r"(київська|киевская)\s+область|"
+                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
                     state + " " + formatted_region
                 )
             )
@@ -1854,7 +1854,7 @@ async def geocode_address(request):
 
             # Перевага місту Київ, якщо місто не було
             # явно вказане в запиті.
-            if is_kyiv_city and not explicit_kyiv:
+            if is_kyiv_city and not explicit_kyiv_city:
                 score += 80
 
             # Перевіряємо точний або сусідній номер.
