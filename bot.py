@@ -1442,10 +1442,10 @@ async def geocode_address(request):
             elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
             else:
-                # Ручний пошук карти охоплює Київ і Київську область.
+                # Якщо населений пункт не вказаний, не переносимо
+                # пошук однойменної вулиці до іншого міста: Київ за замовчуванням.
                 scoped_queries = [
-                    candidate_query + ", Київ, Україна",
-                    candidate_query + ", Київська область, Україна"
+                    candidate_query + ", Київ, Україна"
                 ]
 
             for scoped_query in scoped_queries:
@@ -2018,17 +2018,21 @@ async def geocode_address(request):
 
             # Перевіряємо точний або сусідній номер.
             if requested_house:
-                if house not in house_priority:
+                if house in house_priority:
+                    number_position = house_priority[house]
+                    score += 700 - number_position * 100
+                    item["house_match"] = (
+                        "exact" if number_position == 0 else "nearby"
+                    )
+                    item["house_priority"] = number_position
+                elif not house:
+                    # Якщо номер не знайдений, можна показати лише саму
+                    # цю вулицю без номера — але не інший будинок.
+                    item["house_match"] = "street_only"
+                    item["house_priority"] = 100
+                    score -= 100
+                else:
                     continue
-
-                number_position = house_priority[house]
-
-                score += 700 - number_position * 100
-
-                item["house_match"] = (
-                    "exact" if number_position == 0 else "nearby"
-                )
-                item["house_priority"] = number_position
 
                 if street_query:
                     street_latin = latin(street)
