@@ -1344,26 +1344,42 @@ async def geocode_address(request):
         base_search_queries = []
         source_variants = dictionary_variants or [query]
 
-        for source_query in source_variants:
+        for source_index, source_query in enumerate(source_variants):
+            if (
+                (explicit_kyiv_oblast or explicit_locality)
+                and source_index > 0
+            ):
+                # Старі назви київських вулиць не переносимо на область.
+                continue
+
             if requested_house and house_variants:
                 for number in house_variants:
                     candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\d)",
+                        re.escape(requested_house) + r"(?!\\d)",
                         number,
                         source_query,
                         count=1,
                         flags=re.IGNORECASE
                     )
-                    base_search_queries.append(candidate_query)
+                    base_search_queries.append(
+                        (source_index, candidate_query)
+                    )
             else:
-                base_search_queries.append(source_query)
+                base_search_queries.append(
+                    (source_index, source_query)
+                )
 
         search_queries = []
-        for index, candidate_query in enumerate(base_search_queries):
-            if explicit_kyiv_city or explicit_kyiv_oblast or explicit_locality:
+        for source_index, candidate_query in base_search_queries:
+            if explicit_kyiv_city:
                 scoped_queries = [candidate_query]
-            elif requested_house and index != 0:
+            elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
+            elif source_index > 0:
+                # Сучасні назви зі словника застосовуємо тільки в Києві.
+                scoped_queries = [
+                    candidate_query + ", Київ, Україна"
+                ]
             else:
                 scoped_queries = [
                     candidate_query + ", Київ, Україна",
