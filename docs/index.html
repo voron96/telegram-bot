@@ -1656,11 +1656,24 @@ async function searchAddress() {
   // --------------------------------------------------
 
   function findStreet(results) {
-    return bestMatch(
+    // Спочатку залишаємо звичайний точний збіг за введеною назвою.
+    const directMatch = bestMatch(
       results,
       placeName,
       isStreet
     );
+
+    if (directMatch) {
+      return directMatch;
+    }
+
+    // Backend уже перевірив назву, регіон і словникові відповідники,
+    // а також відсортував результати за релевантністю.
+    // Якщо вулицю знайдено через стару назву зі словника,
+    // не відкидаємо її лише тому, що сучасна назва відрізняється.
+    return results.find(function(item) {
+      return isStreet(item);
+    }) || null;
   }
 
   // --------------------------------------------------
