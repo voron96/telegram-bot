@@ -1461,11 +1461,19 @@ async def geocode_address(request):
 
         street_query_variants = []
         for source_query in source_variants:
-            source_norm = normalize(source_query)
+            source_without_house = source_query
             if requested_house:
-                source_norm = normalize(
-                    source_norm.replace(requested_house, " ")
+                source_house_match = re.search(
+                    r"(?<!\\d)(\\d{1,4}(?:[-/]\\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\\d)",
+                    source_query,
+                    flags=re.IGNORECASE
                 )
+                if source_house_match:
+                    source_without_house = (
+                        source_query[:source_house_match.start()] + " " +
+                        source_query[source_house_match.end():]
+                    )
+            source_norm = normalize(source_without_house)
             if source_norm and source_norm not in street_query_variants:
                 street_query_variants.append(source_norm)
 
