@@ -1535,8 +1535,6 @@ async def geocode_address(request):
             ):
                 inflection_variants.append(nominative)
 
-        source_variants = source_variants + inflection_variants
-
         for source_index, source_query in enumerate(source_variants):
             if (
                 (explicit_kyiv_oblast or explicit_locality)
@@ -1545,22 +1543,30 @@ async def geocode_address(request):
                 # Старі назви київських вулиць не переносимо на область.
                 continue
 
-            if requested_house and house_variants:
-                for number in house_variants:
-                    candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\d)",
-                        number,
-                        source_query,
-                        count=1,
-                        flags=re.IGNORECASE
-                    )
+            candidate_source_queries = [source_query]
+
+            # Додаткові відмінкові форми додаємо до основного запиту,
+            # не змінюючи правила пошуку по Києву та області.
+            if source_index == 0:
+                candidate_source_queries.extend(inflection_variants)
+
+            for candidate_source_query in candidate_source_queries:
+                if requested_house and house_variants:
+                    for number in house_variants:
+                        candidate_query = re.sub(
+                            re.escape(requested_house) + r"(?!\d)",
+                            number,
+                            candidate_source_query,
+                            count=1,
+                            flags=re.IGNORECASE
+                        )
+                        base_search_queries.append(
+                            (source_index, candidate_query)
+                        )
+                else:
                     base_search_queries.append(
-                        (source_index, candidate_query)
+                        (source_index, candidate_source_query)
                     )
-            else:
-                base_search_queries.append(
-                    (source_index, source_query)
-                )
 
         search_queries = []
         for source_index, candidate_query in base_search_queries:
