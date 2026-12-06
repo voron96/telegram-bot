@@ -1342,12 +1342,13 @@ async def geocode_address(request):
         if requested_house:
             house_variants.append(requested_house)
 
-            # Для простого числового номера шукаємо сусідні будинки.
+            # Для простого числового номера шукаємо сусідні будинки
+            # парами: -1/+1, -2/+2, -3/+3, -4/+4.
             # Складні номери на кшталт 15/2 або 15-А не змінюємо.
             simple_house = re.fullmatch(r"(\d{1,4})", requested_house)
             if simple_house:
                 base_number = int(simple_house.group(1))
-                for distance in (1, 2):
+                for distance in (1, 2, 3, 4):
                     if base_number - distance > 0:
                         house_variants.append(str(base_number - distance))
                     house_variants.append(str(base_number + distance))
@@ -1476,17 +1477,13 @@ async def geocode_address(request):
                 ]
             elif explicit_kyiv_city:
                 scoped_queries = [candidate_query]
-            elif auto_kyiv_only and not explicit_locality and not explicit_kyiv_oblast:
-                scoped_queries = [
-                    candidate_query + ", Київ, Україна"
-                ]
             elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
             else:
-                # Ручний пошук карти охоплює Київ і Київську область.
+                # Єдиний стандарт для всіх режимів: без населеного
+                # пункту шукаємо тільки в Києві, не перескакуємо в область.
                 scoped_queries = [
-                    candidate_query + ", Київ, Україна",
-                    candidate_query + ", Київська область, Україна"
+                    candidate_query + ", Київ, Україна"
                 ]
 
             for scoped_query in scoped_queries:
@@ -1929,9 +1926,9 @@ async def geocode_address(request):
             if explicit_kyiv_city and not is_kyiv_city:
                 continue
 
-            # Автоматична мітка без явно названого населеного пункту
-            # може бути поставлена тільки в межах міста Києва.
-            if auto_kyiv_only and not explicit_locality and not explicit_kyiv_oblast:
+            # Єдиний стандарт для всіх режимів: якщо населений пункт
+            # не вказаний, результат має бути саме в Києві.
+            if not explicit_locality and not explicit_kyiv_oblast:
                 if not is_kyiv_city:
                     continue
 
@@ -2060,17 +2057,22 @@ async def geocode_address(request):
 
             # Перевіряємо точний або сусідній номер.
             if requested_house:
-                if house not in house_priority:
+                if house in house_priority:
+                    number_position = house_priority[house]
+                    score += 700 - number_position * 100
+                    item["house_match"] = (
+                        "exact" if number_position == 0 else "nearby"
+                    )
+                    item["house_priority"] = number_position
+                elif not house:
+                    # Якщо жоден із номерів не знайдений, повертаємо
+                    # саму потрібну вулицю в тому самому населеному пункті.
+                    # Такий результат не вважається точною адресою.
+                    item["house_match"] = "street_only"
+                    item["house_priority"] = 5
+                    score += 100
+                else:
                     continue
-
-                number_position = house_priority[house]
-
-                score += 700 - number_position * 100
-
-                item["house_match"] = (
-                    "exact" if number_position == 0 else "nearby"
-                )
-                item["house_priority"] = number_position
 
                 if street_query:
                     street_latin = latin(street)
