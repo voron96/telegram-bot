@@ -1336,18 +1336,15 @@ async def geocode_address(request):
                 query[house_match.end():]
             )
 
-        # Спочатку шукаємо точний номер, а якщо його немає —
-        # найближчі сусідні номери (до двох будинків в обидва боки).
+        # Порядок пошуку: точний номер, потім +/- 1, 2, 3 і 4.
+        # Складні номери (15/2, 15-А) не змінюємо.
         house_variants = []
         if requested_house:
             house_variants.append(requested_house)
-
-            # Для простого числового номера шукаємо сусідні будинки.
-            # Складні номери на кшталт 15/2 або 15-А не змінюємо.
             simple_house = re.fullmatch(r"(\d{1,4})", requested_house)
             if simple_house:
                 base_number = int(simple_house.group(1))
-                for distance in (1, 2):
+                for distance in (1, 2, 3, 4):
                     if base_number - distance > 0:
                         house_variants.append(str(base_number - distance))
                     house_variants.append(str(base_number + distance))
@@ -1404,48 +1401,10 @@ async def geocode_address(request):
 
         base_search_queries = []
 
-        # Початкову назву ніколи не переписуємо.
-        # Словник використовується лише як додатковий пошуковий
-        # варіант для старої назви вулиці Києва.
+        # Не підміняємо назву вулиці словниковими відповідниками.
+        # Пошуковий запит ідентифікує лише вулицю, яку ввів користувач.
         source_variants = [original_query]
-        dictionary_variants = []
 
-        if not explicit_locality and not explicit_kyiv_oblast:
-            try:
-                dictionary_path = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "street_name_dictionary.json"
-                )
-                with open(dictionary_path, "r", encoding="utf-8") as dictionary_file:
-                    dictionary_data = json.load(dictionary_file)
-
-                requested_street_key = normalize(street_query)
-
-                for alias in dictionary_data.get("aliases", []):
-                    old_name = normalize(alias.get("old_name", ""))
-                    if not old_name or old_name != requested_street_key:
-                        continue
-
-                    current_names = []
-                    if alias.get("new_name"):
-                        current_names.append(alias["new_name"])
-                    current_names.extend(alias.get("new_names", []))
-
-                    for current_name in current_names:
-                        current_name = str(current_name or "").strip()
-                        if not current_name:
-                            continue
-
-                        if requested_house and house_match:
-                            current_name += " " + house_match.group(1)
-
-                        if current_name not in dictionary_variants:
-                            dictionary_variants.append(current_name)
-
-            except Exception as dictionary_error:
-                print("STREET DICTIONARY READ ERROR:", repr(dictionary_error))
-
-        source_variants.extend(dictionary_variants)
 
         for source_index, source_query in enumerate(source_variants):
             if source_index > 0 and (
@@ -1524,8 +1483,7 @@ async def geocode_address(request):
         print("РОЗПІЗНАНИЙ НОМЕР:", requested_house)
         print("ПОШУКОВІ ЗАПИТИ:", search_queries)
 
-        # Відстань від шуканого номера: точний = 0,
-        # сусідні будинки ранжуються за реальною різницею номерів.
+        # Ранжування номерів: точний = 0, далі +/- 1..4.
         house_priority = {}
         if requested_house:
             for number in house_variants:
