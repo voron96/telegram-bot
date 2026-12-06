@@ -10,9 +10,56 @@ import html
 import unicodedata
 import regex as re
 import aiohttp
+import json
 
 from difflib import SequenceMatcher
 from aiohttp import web
+
+
+def apply_street_name_dictionary(query):
+    """Підміняє старі назви вулиць на чинні перед геокодуванням."""
+    dictionary_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "street_name_dictionary.json"
+    )
+
+    try:
+        with open(dictionary_path, "r", encoding="utf-8") as file:
+            dictionary = json.load(file)
+    except FileNotFoundError:
+        print("STREET DICTIONARY: файл не знайдено, пошук без підміни")
+        return query
+    except Exception as error:
+        print("STREET DICTIONARY ERROR:", repr(error))
+        return query
+
+    updated_query = str(query or "")
+    for entry in dictionary.get("aliases", []):
+        old_name = str(entry.get("old_name") or "").strip()
+        new_name = str(entry.get("new_name") or "").strip()
+        if not old_name or not new_name:
+            continue
+
+        pattern = r"(?<![\\w])" + re.escape(old_name) + r"(?![\\w])"
+        if re.search(pattern, updated_query, flags=re.IGNORECASE):
+            updated_query = re.sub(
+                pattern,
+                new_name,
+                updated_query,
+                count=1,
+                flags=re.IGNORECASE
+            )
+            print(
+                "STREET DICTIONARY MATCH:",
+                old_name,
+                "->",
+                new_name,
+                "| примітка:",
+                entry.get("note", "")
+            )
+            break
+
+    return updated_query
 
 
 async def geocode_address(request):
@@ -21,6 +68,11 @@ async def geocode_address(request):
 
     try:
         query = request.query.get("text", "").strip()
+
+        original_query = query
+        query = apply_street_name_dictionary(query)
+        if query != original_query:
+            print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
 
         if not query:
             return web.json_response(
