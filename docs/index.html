@@ -1005,6 +1005,17 @@ async function searchAddress() {
     ? query.slice(0, houseMatch.index).trim()
     : query;
 
+  // Стара назва київської вулиці -> чинна назва.
+  // Заміна виконується до порівняння результатів,
+  // інакше сервер знаходить нову назву, а Mini App
+  // відкидає її, порівнюючи зі старою.
+  const isRenamedEkskavatorna =
+    normalize(placeName) === 'екскаваторна';
+
+  if (isRenamedEkskavatorna) {
+    placeName = 'Авіаконструктора Петра Балабуєва';
+  }
+
   if (!placeName) {
     setStatus('Введіть назву місця або вулиці.');
     searchButton.disabled = false;
@@ -1589,9 +1600,12 @@ function findNearbyHouse(results, houseNumber) {
 
     const hasKyiv = /\b(київ|киев|kyiv|kiev)\b/i.test(originalQuery);
 
-    const addKyiv = explicitStreet && !hasKyiv && !explicitCity
-      ? ', Київ'
-      : '';
+    const addKyiv =
+      (explicitStreet || isRenamedEkskavatorna) &&
+      !hasKyiv &&
+      !explicitCity
+        ? ', Київ'
+        : '';
 
     const primarySearchQuery = requestedHouse
       ? searchBase + ' ' + requestedHouse + addKyiv
