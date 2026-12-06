@@ -1236,7 +1236,30 @@ def get_street_name_variants(query):
             target = str(target or "").strip()
             if not target:
                 continue
-            updated = re.sub(old_pattern, target, original, count=1, flags=re.IGNORECASE)
+
+            # Якщо в початковому запиті вже є тип вулиці,
+            # не додаємо його вдруге з назви-замінника.
+            has_street_prefix = bool(re.match(
+                r"^\\s*(вулиця|вул\\.?|улица|ул\\.?|street|str\\.?)\\s+",
+                original,
+                flags=re.IGNORECASE
+            ))
+            replacement_target = target
+            if has_street_prefix:
+                replacement_target = re.sub(
+                    r"^(вулиця|вул\\.?|улица|ул\\.?|street|str\\.?)\\s+",
+                    "",
+                    replacement_target,
+                    flags=re.IGNORECASE
+                )
+
+            updated = re.sub(
+                old_pattern,
+                replacement_target,
+                original,
+                count=1,
+                flags=re.IGNORECASE
+            )
             if updated not in variants:
                 variants.append(updated)
 
