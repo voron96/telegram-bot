@@ -326,16 +326,45 @@ async function searchAddress() {
   // три нові мережеві запити.
 
   // Кеш результатів пошуку карти.
+  // Зберігаємо перевірені відповіді на пристрої до 30 днів,
+  // щоб повторні пошуки працювали без нового завантаження.
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v1';
+  const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
+
+  if (!searchAddress.cacheLoaded) {
+    try {
+      const savedCache = JSON.parse(
+        localStorage.getItem(CACHE_STORAGE_KEY) || '{}'
+      );
+      for (const [key, value] of Object.entries(savedCache)) {
+        if (
+          value &&
+          Number.isFinite(value.time) &&
+          Date.now() - value.time < CACHE_TTL &&
+          Array.isArray(value.results)
+        ) {
+          cache.set(key, value);
+        }
+      }
+    } catch (error) {
+      console.warn('Не вдалося прочитати кеш пошуку:', error);
+    }
+    searchAddress.cacheLoaded = true;
+  }
 
   async function searchAll(searchText) {
     const cacheKey = normalize(searchText);
     const now = Date.now();
     const cached = cache.get(cacheKey);
-    if (cached && now - cached.time < 120000) return cached.results;
 
-    // УСІ ПОШУКОВІ ЗАПИТИ ВИКОНУЄ КАРТА НАПРЯМУ.
+    if (cached && now - cached.time < CACHE_TTL) {
+      return cached.results;
+    }
+
+    // Лише якщо адреси ще немає в локальному кеші,
+    // карта звертається до зовнішніх пошукових сервісів.
     const responses = await Promise.all([
       searchNominatim(searchText),
       searchPhoton(searchText)
@@ -343,6 +372,7 @@ async function searchAddress() {
     const allResults = responses[0].concat(responses[1]);
     const uniqueResults = [];
     const seen = new Map();
+
     for (const item of allResults) {
       const key = item.lat.toFixed(5) + ',' + item.lon.toFixed(5);
       if (!seen.has(key)) {
@@ -351,12 +381,33 @@ async function searchAddress() {
       } else {
         const existing = uniqueResults[seen.get(key)];
         for (const field of Object.keys(item)) {
-          if ((existing[field] === undefined || existing[field] === null || existing[field] === '') && item[field] !== undefined && item[field] !== null && item[field] !== '') existing[field] = item[field];
+          if (
+            (existing[field] === undefined || existing[field] === null || existing[field] === '') &&
+            item[field] !== undefined && item[field] !== null && item[field] !== ''
+          ) {
+            existing[field] = item[field];
+          }
         }
       }
     }
-    if (cache.size > 60) cache.delete(cache.keys().next().value);
+
     cache.set(cacheKey, {time: now, results: uniqueResults});
+
+    // Обмежуємо розмір кешу, щоб не переповнювати пам'ять браузера.
+    while (cache.size > 150) {
+      cache.delete(cache.keys().next().value);
+    }
+
+    try {
+      const savedCache = {};
+      for (const [key, value] of cache.entries()) {
+        savedCache[key] = value;
+      }
+      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(savedCache));
+    } catch (error) {
+      console.warn('Не вдалося зберегти кеш пошуку:', error);
+    }
+
     return uniqueResults;
   }
 
