@@ -2361,6 +2361,13 @@ async def find_location_in_announcement(text):
 
                 if norm(street_name) in forbidden:
                     continue
+                    
+                # Діапазон чисел (наприклад, 2-3) не є номером будинку.
+                if re.fullmatch(
+                    r"\d{1,4}\s*[-–—]\s*\d{1,4}",
+                    house_number
+                ):
+                    continue
 
                 if re.fullmatch(r"\d{1,2}", house_number):
                     before = prepared[
