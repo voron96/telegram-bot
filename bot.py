@@ -465,29 +465,51 @@ async def add_pin_button(update, context):
                         )
                         return
 
-                    cursor = db.execute("""
-                        INSERT INTO vacancy_markers
-                        (
-                            user_id, chat_id, message_id, text,
-                            latitude, longitude, label,
-                            created_at, expires_at,
-                            button_message_id, is_closed
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    """, (
-                        user.id,
-                        msg.chat_id,
-                        msg.message_id,
-                        message_text,
-                        latitude,
-                        longitude,
-                        label,
-                        created.isoformat(),
-                        marker_expires.isoformat(),
-                        sent.message_id
-                    ))
+                    existing = db.execute("""
+                        SELECT id
+                        FROM vacancy_markers
+                        WHERE chat_id = ? AND message_id = ?
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    """, (msg.chat_id, msg.message_id)).fetchone()
 
-                    marker_id = cursor.lastrowid
+                    if existing:
+                        marker_id = existing[0]
+                        db.execute("""
+                            UPDATE vacancy_markers
+                            SET user_id = ?, text = ?, latitude = ?,
+                                longitude = ?, label = ?, created_at = ?,
+                                expires_at = ?, button_message_id = ?,
+                                is_closed = 0
+                            WHERE id = ?
+                        """, (
+                            user.id, message_text, latitude, longitude,
+                            label, created.isoformat(),
+                            marker_expires.isoformat(), sent.message_id,
+                            marker_id
+                        ))
+                        db.execute("""
+                            DELETE FROM vacancy_markers
+                            WHERE chat_id = ? AND message_id = ? AND id != ?
+                        """, (msg.chat_id, msg.message_id, marker_id))
+                        print("AUTO MAP MARKER UPDATED:", marker_id)
+                    else:
+                        cursor = db.execute("""
+                            INSERT INTO vacancy_markers
+                            (
+                                user_id, chat_id, message_id, text,
+                                latitude, longitude, label,
+                                created_at, expires_at,
+                                button_message_id, is_closed
+                            )
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                        """, (
+                            user.id, msg.chat_id, msg.message_id,
+                            message_text, latitude, longitude, label,
+                            created.isoformat(), marker_expires.isoformat(),
+                            sent.message_id
+                        ))
+                        marker_id = cursor.lastrowid
 
                     db.execute("""
                         DELETE FROM pending_map_requests
@@ -965,29 +987,49 @@ async def save_map_marker(request):
             button_message_id = row["button_message_id"]
             chat_id = row["chat_id"]
 
-            cursor = db.execute("""
-                INSERT INTO vacancy_markers
-                (
-                    user_id, chat_id, message_id, text,
-                    latitude, longitude, label,
-                    created_at, expires_at,
-                    button_message_id, is_closed
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-            """, (
-                user["id"],
-                row["chat_id"],
-                row["message_id"],
-                row["text"],
-                latitude,
-                longitude,
-                label,
-                created.isoformat(),
-                expires.isoformat(),
-                button_message_id
-            ))
+            existing = db.execute("""
+                SELECT id
+                FROM vacancy_markers
+                WHERE chat_id = ? AND message_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+            """, (row["chat_id"], row["message_id"])).fetchone()
 
-            marker_id = cursor.lastrowid
+            if existing:
+                marker_id = existing[0]
+                db.execute("""
+                    UPDATE vacancy_markers
+                    SET user_id = ?, text = ?, latitude = ?,
+                        longitude = ?, label = ?, created_at = ?,
+                        expires_at = ?, button_message_id = ?,
+                        is_closed = 0
+                    WHERE id = ?
+                """, (
+                    user["id"], row["text"], latitude, longitude,
+                    label, created.isoformat(), expires.isoformat(),
+                    button_message_id, marker_id
+                ))
+                db.execute("""
+                    DELETE FROM vacancy_markers
+                    WHERE chat_id = ? AND message_id = ? AND id != ?
+                """, (row["chat_id"], row["message_id"], marker_id))
+            else:
+                cursor = db.execute("""
+                    INSERT INTO vacancy_markers
+                    (
+                        user_id, chat_id, message_id, text,
+                        latitude, longitude, label,
+                        created_at, expires_at,
+                        button_message_id, is_closed
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """, (
+                    user["id"], row["chat_id"], row["message_id"],
+                    row["text"], latitude, longitude, label,
+                    created.isoformat(), expires.isoformat(),
+                    button_message_id
+                ))
+                marker_id = cursor.lastrowid
 
             db.execute("""
                 DELETE FROM pending_map_requests
