@@ -1432,13 +1432,22 @@ async def geocode_address(request):
 
         search_queries = []
         for source_index, candidate_query in base_search_queries:
-            if explicit_locality or explicit_kyiv_oblast:
+            if explicit_kyiv_city:
                 scoped_queries = [candidate_query]
-            else:
-                # Якщо населений пункт не вказаний, шукаємо ТІЛЬКИ в Києві.
-                # Київська область не є запасним варіантом.
+            elif explicit_kyiv_oblast or explicit_locality:
+                scoped_queries = [candidate_query]
+            elif source_index > 0:
+                # Словникові відповідники стосуються перейменувань у Києві.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна"
+                ]
+            else:
+                # Ручний пошук карти має знаходити Київ і область.
+                # Автопошук оголошення передає явне ", Київ",
+                # якщо населений пункт в оголошенні не вказаний.
+                scoped_queries = [
+                    candidate_query + ", Київ, Україна",
+                    candidate_query + ", Київська область, Україна"
                 ]
 
             for scoped_query in scoped_queries:
