@@ -2153,8 +2153,10 @@ function findNearbyHouse(results, houseNumber) {
       resultMessage.includes('точну адресу')
     );
 
+    // Автоматична вакансійна мітка — тільки для точного будинку.
+    // Вулиця або сусідній номер не є підтвердженою адресою.
     const safeToAutoSave = (
-      !requestedHouse ||
+      Boolean(requestedHouse) &&
       exactRequestedHouseFound
     );
 
@@ -2167,12 +2169,12 @@ function findNearbyHouse(results, houseNumber) {
       saveButton.click();
     } else if (
       shouldAutoSaveThisSearch &&
-      requestedHouse &&
       !safeToAutoSave
     ) {
       setStatus(
-        'Точний і найближчий будинок не знайдено. ' +
-        'Позначку автоматично не ставимо, щоб не вказати неправильне місце.'
+        requestedHouse
+          ? 'Точний будинок не знайдено. Позначку автоматично не ставимо.'
+          : 'У оголошенні не вказано номер будинку. Для автоматичної мітки потрібна точна адреса.'
       );
     }
 
