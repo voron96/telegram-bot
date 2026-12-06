@@ -1367,89 +1367,78 @@ async def geocode_address(request):
         )
 
         base_search_queries = []
+
+        # Початкову назву ніколи не переписуємо.
+        # Словник використовується лише як додатковий пошуковий
+        # варіант для старої назви вулиці Києва.
         source_variants = [original_query]
+        dictionary_variants = []
 
-        # Підтримуємо відмінювання однословних назв вулиць.
-        # Наприклад: "Екскаваторну" -> "Екскаваторна".
-        # Додаємо варіант, не замінюючи початковий текст.
-        inflection_variants = []
-        for source_query in source_variants:
-            candidate = source_query.strip()
-            if not re.fullmatch(r"[а-яіїєґА-ЯІЇЄҐ]{8,}", candidate):
-                continue
+        if not explicit_locality and not explicit_kyiv_oblast:
+            try:
+                dictionary_path = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "street_name_dictionary.json"
+                )
+                with open(dictionary_path, "r", encoding="utf-8") as dictionary_file:
+                    dictionary_data = json.load(dictionary_file)
 
-            lower_candidate = candidate.lower()
-            nominative = ""
+                requested_street_key = normalize(street_query)
 
-            if lower_candidate.endswith(("ну", "ту", "ду", "лу", "ру", "су", "зу")):
-                nominative = candidate[:-1] + "а"
-            elif lower_candidate.endswith(("ою", "ею")):
-                nominative = candidate[:-2] + "а"
-            elif lower_candidate.endswith("ої"):
-                nominative = candidate[:-2] + "а"
-            elif lower_candidate.endswith("ій"):
-                nominative = candidate[:-2] + "а"
-            elif lower_candidate.endswith("ю"):
-                nominative = candidate[:-1] + "я"
-            elif lower_candidate.endswith("і"):
-                nominative = candidate[:-1] + "а"
+                for alias in dictionary_data.get("aliases", []):
+                    old_name = normalize(alias.get("old_name", ""))
+                    if not old_name or old_name != requested_street_key:
+                        continue
 
-            if (
-                nominative
-                and normalize(nominative) != normalize(candidate)
-                and nominative not in source_variants
-                and nominative not in inflection_variants
-            ):
-                inflection_variants.append(nominative)
+                    current_names = []
+                    if alias.get("new_name"):
+                        current_names.append(alias["new_name"])
+                    current_names.extend(alias.get("new_names", []))
+
+                    for current_name in current_names:
+                        current_name = str(current_name or "").strip()
+                        if not current_name:
+                            continue
+
+                        if requested_house and house_match:
+                            current_name += " " + house_match.group(1)
+
+                        if current_name not in dictionary_variants:
+                            dictionary_variants.append(current_name)
+
+            except Exception as dictionary_error:
+                print("STREET DICTIONARY READ ERROR:", repr(dictionary_error))
+
+        source_variants.extend(dictionary_variants)
 
         for source_index, source_query in enumerate(source_variants):
-            if (
-                (explicit_kyiv_oblast or explicit_locality)
-                and source_index > 0
+            if source_index > 0 and (
+                explicit_kyiv_oblast or explicit_locality
             ):
-                # Старі назви київських вулиць не переносимо на область.
                 continue
 
-            candidate_source_queries = [source_query]
-
-            # Додаткові відмінкові форми додаємо до основного запиту,
-            # не змінюючи правила пошуку по Києву та області.
-            if source_index == 0:
-                candidate_source_queries.extend(inflection_variants)
-
-            for candidate_source_query in candidate_source_queries:
-                if requested_house and house_variants:
-                    for number in house_variants:
-                        candidate_query = re.sub(
-                            re.escape(requested_house) + r"(?!\d)",
-                            number,
-                            candidate_source_query,
-                            count=1,
-                            flags=re.IGNORECASE
-                        )
-                        base_search_queries.append(
-                            (source_index, candidate_query)
-                        )
-                else:
-                    base_search_queries.append(
-                        (source_index, candidate_source_query)
+            if requested_house and house_variants and source_index == 0:
+                for number in house_variants:
+                    candidate_query = re.sub(
+                        re.escape(house_match.group(1)) + r"(?!\d)",
+                        number,
+                        source_query,
+                        count=1,
+                        flags=re.IGNORECASE
                     )
+                    base_search_queries.append((source_index, candidate_query))
+            else:
+                base_search_queries.append((source_index, source_query))
 
         search_queries = []
         for source_index, candidate_query in base_search_queries:
-            if explicit_kyiv_city:
+            if explicit_locality or explicit_kyiv_oblast:
                 scoped_queries = [candidate_query]
-            elif explicit_kyiv_oblast or explicit_locality:
-                scoped_queries = [candidate_query]
-            elif source_index > 0:
-                # Сучасні назви зі словника застосовуємо тільки в Києві.
+            else:
+                # Якщо населений пункт не вказаний, шукаємо ТІЛЬКИ в Києві.
+                # Київська область не є запасним варіантом.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна"
-                ]
-            else:
-                scoped_queries = [
-                    candidate_query + ", Київ, Україна",
-                    candidate_query + ", Київська область, Україна"
                 ]
 
             for scoped_query in scoped_queries:
