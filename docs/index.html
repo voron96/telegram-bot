@@ -385,7 +385,6 @@ let selectedPlace = null;
 let temporaryMarker = null;
 let homeMarker = null;
 let homeLocation = null;
-let autoSaveSearchResult = false;
 
 // ==================================================
 // 4. ДОПОМІЖНІ ФУНКЦІЇ
@@ -883,8 +882,6 @@ async function searchAddress() {
     return;
   }
 
-  const shouldAutoSaveThisSearch = autoSaveSearchResult;
-  autoSaveSearchResult = false;
 
   searchButton.disabled = true;
   resultsBox.style.display = 'none';
@@ -1018,77 +1015,10 @@ async function searchAddress() {
   // 3. GEOAPIFY ЧЕРЕЗ RAILWAY
   // --------------------------------------------------
 
-  async function searchGeoapify(searchText) {
-    try {
-      const params = new URLSearchParams({
-        text: searchText
-      });
+  // Пошук координат виконує сама карта у браузері.
+  // Бот передає сюди лише текст, розпізнаний в оголошенні.
 
-      const response = await fetch(
-        MAP_API_URL + '/api/geocode?' + params.toString()
-      );
 
-      if (!response.ok) {
-        return [];
-      }
-
-      const data = await response.json();
-
-      return (data.results || []).map(function(item) {
-
-        // Окремо перевіряємо кожне поле,
-        // щоб не втратити номер будинку.
-
-        const directHouse = String(
-          item.housenumber || ''
-        ).trim();
-
-        const lineMatch = String(
-          item.address_line1 || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
-
-        const formattedMatch = String(
-          item.formatted || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
-
-        const houseNumber =
-          directHouse ||
-          (lineMatch ? lineMatch[0] : '') ||
-          (formattedMatch ? formattedMatch[0] : '');
-
-        return {
-          lat: Number(item.lat),
-          lon: Number(item.lon),
-
-          label: item.formatted || searchText,
-
-          name: item.name || '',
-          street: item.street || '',
-
-          housenumber: houseNumber.toLowerCase(),
-
-          city: item.city || '',
-          state: item.state || '',
-          county: item.county || '',
-          suburb: item.suburb || '',
-
-          resultType: item.result_type || '',
-          objectClass: item.category || '',
-          addressType: item.address_type || '',
-
-          source: 'geoapify'
-        };
-
-      }).filter(function(item) {
-        return validCoordinates(item.lat, item.lon);
-      });
-
-    } catch (error) {
-      console.warn('Geoapify search error:', error);
-      return [];
-    }
-  }
-  
   // --------------------------------------------------
   // 4. NOMINATIM
   // --------------------------------------------------
@@ -1261,69 +1191,38 @@ async function searchAddress() {
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
 
+  // Кеш результатів пошуку карти.
+  const cache = searchAddress.cache ||
+    (searchAddress.cache = new Map());
+
   async function searchAll(searchText) {
     const cacheKey = normalize(searchText);
     const now = Date.now();
-
     const cached = cache.get(cacheKey);
+    if (cached && now - cached.time < 120000) return cached.results;
 
-    if (cached && now - cached.time < 120000) {
-      return cached.results;
-    }
-
-    // ЄДИНИЙ ПОШУК КАРТИ.
-    // Railway API сам об'єднує джерела геокодування.
-    // Не запускаємо ті самі сервіси вдруге з браузера.
-
-    const allResults = await searchGeoapify(searchText);
-
-    // Прибираємо дублікати, але зберігаємо
-    // додаткові дані з усіх трьох джерел.
-
+    // УСІ ПОШУКОВІ ЗАПИТИ ВИКОНУЄ КАРТА НАПРЯМУ.
+    const responses = await Promise.all([
+      searchNominatim(searchText),
+      searchPhoton(searchText)
+    ]);
+    const allResults = responses[0].concat(responses[1]);
     const uniqueResults = [];
     const seen = new Map();
-
     for (const item of allResults) {
-      const key =
-        item.lat.toFixed(5) + ',' +
-        item.lon.toFixed(5);
-
+      const key = item.lat.toFixed(5) + ',' + item.lon.toFixed(5);
       if (!seen.has(key)) {
         seen.set(key, uniqueResults.length);
         uniqueResults.push({ ...item });
       } else {
         const existing = uniqueResults[seen.get(key)];
-
         for (const field of Object.keys(item)) {
-          const oldValue = existing[field];
-          const newValue = item[field];
-
-          if (
-            (oldValue === undefined ||
-             oldValue === null ||
-             oldValue === '') &&
-            newValue !== undefined &&
-            newValue !== null &&
-            newValue !== ''
-          ) {
-            existing[field] = newValue;
-          }
+          if ((existing[field] === undefined || existing[field] === null || existing[field] === '') && item[field] !== undefined && item[field] !== null && item[field] !== '') existing[field] = item[field];
         }
       }
     }
-
-    // Обмежуємо розмір кешу.
-
-    if (cache.size > 60) {
-      const firstKey = cache.keys().next().value;
-      cache.delete(firstKey);
-    }
-
-    cache.set(cacheKey, {
-      time: now,
-      results: uniqueResults
-    });
-
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    cache.set(cacheKey, {time: now, results: uniqueResults});
     return uniqueResults;
   }
 
@@ -1680,49 +1579,6 @@ function findExactHouse(results, houseNumber) {
   return matches[0] || null;
 }
 
-// Пошук найближчого будинку,
-// якщо точного номера немає.
-function findNearbyHouse(results, houseNumber) {
-  const match = String(houseNumber).match(/^(\d+)$/);
-
-  if (!match) {
-    return null;
-  }
-
-  const wantedNumber = Number(match[1]);
-
-  const matches = results.filter(function(item) {
-    const foundNumber = String(item.housenumber || '')
-      .toLowerCase()
-      .trim();
-
-    // Беремо тільки звичайні числові номери.
-    if (!/^\d+$/.test(foundNumber)) {
-      return false;
-    }
-
-    const number = Number(foundNumber);
-
-    return (
-      number !== wantedNumber &&
-      Math.abs(number - wantedNumber) <= 4 &&
-      (
-        nameMatches(item.street, placeName) ||
-        nameMatches(item.name, placeName) ||
-        normalize(item.label).includes(normalize(placeName))
-      )
-    );
-  });
-
-  matches.sort(function(a, b) {
-    return (
-      Math.abs(Number(a.housenumber) - wantedNumber) -
-      Math.abs(Number(b.housenumber) - wantedNumber)
-    );
-  });
-
-  return matches[0] || null;
-}
 
   // --------------------------------------------------
   // 15. ПОКАЗ ЗНАЙДЕНОГО МІСЦЯ
@@ -1809,85 +1665,11 @@ function findNearbyHouse(results, houseNumber) {
 
       if (selectedPlace) {
         resultMessage = '✅ Знайдено точну адресу:';
-
       } else {
-        // Якщо номер містить літеру або частину через /,
-        // пробуємо знайти основний номер.
-
-        const baseMatch = requestedHouse.match(/^(\d+)/);
-        const baseHouse = baseMatch ? baseMatch[1] : '';
-
-        if (baseHouse && baseHouse !== requestedHouse) {
-          const baseResults = await searchAll(
-            placeName + ' ' + baseHouse + ', Київ'
-          );
-
-          selectedPlace = findExactHouse(
-            baseResults,
-            baseHouse
-          );
-
-          if (selectedPlace) {
-            resultMessage =
-              '⚠️ Точний номер не знайдено. Показано будинок ' +
-              baseHouse + ':';
-          }
-        }
-
-        // Якщо точного будинку немає,
-        // окремо шукаємо сусідні номери.
-
-        if (!selectedPlace && /^\d+$/.test(requestedHouse)) {
-          const houseNumber = Number(requestedHouse);
-
-          const nearbyNumbers = [
-            houseNumber - 1,
-            houseNumber + 1,
-            houseNumber - 2,
-            houseNumber + 2,
-            houseNumber - 3,
-            houseNumber + 3,
-            houseNumber - 4,
-            houseNumber + 4
-          ];
-
-          for (const number of nearbyNumbers) {
-            if (number <= 0) continue;
-
-            setStatus('Шукаємо будинок №' + number + '...');
-
-            // Повторний пошук сусіднього номера також іде
-            // тільки через єдиний API пошуку карти.
-            const nearbyResults = await searchGeoapify(
-              placeName + ' ' + number + ', Київ'
-            );
-
-            selectedPlace = findExactHouse(
-              nearbyResults,
-              String(number)
-            );
-
-            if (selectedPlace) {
-              resultMessage =
-                '⚠️ Будинок №' + requestedHouse +
-                ' не знайдено. Показано найближчий будинок №' +
-                number + ':';
-
-              break;
-            }
-          }
-        }
-
-        // Якщо сусідніх будинків також немає,
-        // показуємо знайдену вулицю.
-
-        if (!selectedPlace) {
-          selectedPlace = findStreet(results);
-
-          if (selectedPlace) {
-            resultMessage =
-              '⚠️ Будинок не знайдено. Знайдено вулицю:';
-          }
+        // Не підміняємо введений номер іншим будинком.
+        selectedPlace = findStreet(results);
+        if (selectedPlace) {
+          resultMessage = '⚠️ Будинок №' + requestedHouse + ' не знайдено. Знайдено вулицю:';
         }
       }
 
@@ -2494,7 +2276,6 @@ async function initializeTelegramMode() {
           '📍 Знайдено адресу в оголошенні. Шукаємо її на карті...'
         );
 
-        autoSaveSearchResult = true;
         searchButton.click();
       } else {
         setStatus(
