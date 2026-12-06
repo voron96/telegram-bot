@@ -384,15 +384,6 @@ async def add_pin_button(update, context):
 
                 print("AUTO MAP FIRST CANDIDATE:", detected)
 
-                detected_variants = get_street_name_variants(detected)
-                if len(detected_variants) > 2:
-                    print(
-                        "AUTO MAP: неоднозначна стара назва; "
-                        "автоматичну мітку не створюю:",
-                        detected
-                    )
-                    return
-
                 detected_house = re.search(
                     r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
                     detected,
@@ -1215,117 +1206,6 @@ async def get_map_markers(request):
     # ================= ПОШУК АДРЕС GEOAPIFY =================
 
 
-def load_street_dictionary():
-    dictionary_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "street_name_dictionary.json"
-    )
-
-    try:
-        with open(dictionary_path, "r", encoding="utf-8") as file:
-            dictionary = json.load(file)
-        return dictionary if isinstance(dictionary, dict) else {}
-    except FileNotFoundError:
-        print("STREET DICTIONARY: файл не знайдено")
-        return {}
-    except Exception as error:
-        print("STREET DICTIONARY ERROR:", repr(error))
-        return {}
-
-
-def get_street_name_variants(query):
-    """Повертає початкову назву та всі сучасні відповідники зі словника."""
-    import unicodedata
-
-    original = str(query or "").strip()
-    variants = [original]
-    if not original:
-        return variants
-
-    def dictionary_normalize(value):
-        value = unicodedata.normalize("NFKC", str(value or "").lower())
-        value = value.replace("ё", "е")
-        value = re.sub(r"[’']", "", value)
-        value = re.sub(r"[‐‑‒–—-]", " ", value)
-        value = re.sub(
-            r"\b(вулиця|вул|улица|ул|street|str|проспект|просп|пр-т|бульвар|бул|провулок|пров|площа|пл)\b",
-            " ", value
-        )
-        value = re.sub(r"[^a-zа-яіїєґ0-9\s]", " ", value)
-        return re.sub(r"\s+", " ", value).strip()
-
-    normalized_original = dictionary_normalize(original)
-
-    for entry in load_street_dictionary().get("aliases", []):
-        old_name = str(entry.get("old_name") or "").strip()
-        if not old_name:
-            continue
-
-        normalized_old = dictionary_normalize(old_name)
-        if not normalized_old:
-            continue
-
-        words = normalized_old.split()
-        if len(words) == 1 and len(words[0]) >= 5 and words[0].endswith(("а", "я")):
-            stem = re.escape(words[0][:-1])
-            old_pattern = r"(?<!\w)" + stem + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
-        else:
-            old_pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
-
-        if not re.search(old_pattern, normalized_original, flags=re.IGNORECASE):
-            continue
-
-        targets = entry.get("new_names") or []
-        single_target = str(entry.get("new_name") or "").strip()
-        if single_target:
-            targets = [single_target]
-
-        for target in targets:
-            target = str(target or "").strip()
-            if not target:
-                continue
-
-            # Якщо в початковому запиті вже є тип вулиці,
-            # не додаємо його вдруге з назви-замінника.
-            has_street_prefix = bool(re.match(
-                r"^\s*(вулиця|вул\.?|улица|ул\.?|street|str\.?)\s+",
-                original,
-                flags=re.IGNORECASE
-            ))
-            replacement_target = target
-            if has_street_prefix:
-                replacement_target = re.sub(
-                    r"^(вулиця|вул\.?|улица|ул\.?|street|str\.?)\s+",
-                    "",
-                    replacement_target,
-                    flags=re.IGNORECASE
-                )
-
-            updated = re.sub(
-                old_pattern,
-                replacement_target,
-                original,
-                count=1,
-                flags=re.IGNORECASE
-            )
-            if updated not in variants:
-                variants.append(updated)
-
-        if len(variants) == 2:
-            print("STREET DICTIONARY MATCH:", old_name, "->", variants[1])
-        elif len(variants) > 2:
-            print("STREET DICTIONARY AMBIGUOUS:", old_name, "->", variants[1:])
-
-    if len(variants) == 1:
-        print("STREET DICTIONARY: збігів немає — шукаю початкову назву:", original)
-    return variants
-
-def apply_street_name_dictionary(query):
-    """Замінює лише однозначний збіг; неоднозначні назви не вгадує."""
-    variants = get_street_name_variants(query)
-    return variants[1] if len(variants) == 2 else str(query or "")
-
-
 def normalize_house_number(value):
     """Нормалізує запис номера будинку, не змішуючи різні корпуси."""
     normalized = (
@@ -1356,19 +1236,6 @@ async def geocode_address(request):
         query = request.query.get("text", "").strip()
 
         original_query = query
-        dictionary_variants = get_street_name_variants(original_query)
-
-        # Однозначне перейменування використовуємо як основний запит.
-        # Якщо стара назва має кілька сучасних відповідників,
-        # перевіряємо всі варіанти, не вгадуючи один.
-        query = (
-            dictionary_variants[1]
-            if len(dictionary_variants) == 2
-            else original_query
-        )
-
-        if query != original_query:
-            print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
 
         if not query:
             return web.json_response(
@@ -1500,7 +1367,7 @@ async def geocode_address(request):
         )
 
         base_search_queries = []
-        source_variants = dictionary_variants or [query]
+        source_variants = [original_query]
 
         # Підтримуємо відмінювання однословних назв вулиць.
         # Наприклад: "Екскаваторну" -> "Екскаваторна".
@@ -2756,11 +2623,6 @@ async def find_location_in_announcement(text):
         if not name:
             return
 
-        # Кожна знайдена вулиця проходить через спільний словник.
-        # Неоднозначні назви залишаються без автоматичної підміни.
-        if kind in ("street", "address"):
-            name = apply_street_name_dictionary(name)
-
         key = (kind, norm(name), norm(house or ""))
 
         if not key[1]:
@@ -2877,53 +2739,6 @@ async def find_location_in_announcement(text):
         if normalized_line in forbidden:
             continue
 
-        # 0. Старі назви вулиць зі словника розпізнаємо
-        # навіть без префікса «вул.» і без номера будинку.
-        for entry in load_street_dictionary().get("aliases", []):
-            old_name = str(entry.get("old_name") or "").strip()
-            if not old_name:
-                continue
-
-            normalized_old = norm(old_name)
-            old_words = normalized_old.split()
-            if (
-                len(old_words) == 1
-                and len(old_words[0]) >= 5
-                and old_words[0].endswith(("а", "я"))
-            ):
-                old_stem = re.escape(old_words[0][:-1])
-                old_pattern = (
-                    r"(?<!\w)" + old_stem
-                    + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
-                )
-            else:
-                old_pattern = (
-                    r"(?<!\w)"
-                    + r"\s+".join(re.escape(word) for word in old_words)
-                    + r"(?!\w)"
-                )
-
-            if not re.search(old_pattern, normalized_line):
-                continue
-
-            targets = entry.get("new_names") or []
-            single_target = str(entry.get("new_name") or "").strip()
-            if single_target:
-                targets = [single_target]
-
-            targets = [
-                str(target).strip()
-                for target in targets
-                if str(target).strip()
-            ]
-
-            # Однозначне перейменування шукаємо за новою назвою.
-            # Неоднозначну стару назву залишаємо старою:
-            # подальша перевірка не дозволить автоматично вгадати вулицю.
-            dictionary_name = targets[0] if len(targets) == 1 else old_name
-            add(fallback_candidates, "street", dictionary_name)
-
-        
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
         
