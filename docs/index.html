@@ -1610,8 +1610,17 @@ function findExactHouse(results, houseNumber) {
     }
 
     choosePlace(item.lat, item.lon, item.label);
-    setStatus(message);
 
+    // Для вакансії карта сама підтверджує знайдений результат
+    // тим самим обробником, який викликає зелена галочка.
+    // Домашню позначку автоматично не зберігаємо.
+    if (mode === 'vacancy' && selectedPlace) {
+      setStatus(message + ' Автоматично зберігаємо мітку...');
+      saveButton.click();
+      return;
+    }
+
+    setStatus(message);
   }
 
   // --------------------------------------------------
