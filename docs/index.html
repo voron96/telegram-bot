@@ -1188,9 +1188,6 @@ async function searchAddress() {
   // Повторний пошук тієї самої назви не робить
   // три нові мережеві запити.
 
-  const cache = searchAddress.cache ||
-    (searchAddress.cache = new Map());
-
   // Кеш результатів пошуку карти.
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
