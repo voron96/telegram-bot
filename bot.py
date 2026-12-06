@@ -356,12 +356,29 @@ async def add_pin_button(update, context):
             try:
                 print("AUTO MAP: починаю зчитування оголошення")
 
-                detected = await find_location_in_announcement(
+                detected_candidates = await find_location_in_announcement(
                     message_text
                 )
 
-                if not detected:
+                if not detected_candidates:
                     print("AUTO MAP: місце не розпізнано")
+                    return
+
+                # Розпізнавач повертає список рядків; геокодер приймає один.
+                if isinstance(detected_candidates, list):
+                    detected = next(
+                        (
+                            str(candidate).strip()
+                            for candidate in detected_candidates
+                            if str(candidate).strip()
+                        ),
+                        ""
+                    )
+                else:
+                    detected = str(detected_candidates).strip()
+
+                if not detected:
+                    print("AUTO MAP: порожній пошуковий запит")
                     return
 
                 print("AUTO MAP SEARCH:", detected)
@@ -436,7 +453,7 @@ async def add_pin_button(update, context):
                 # Якщо в оголошенні є номер будинку, приймаємо
                 # тільки точну адресу, не сусідній будинок.
                 detected_house = re.search(
-                    r"(?<!\d)(\d{1,4}[a-zа-яіїєґ]?(?:[-/]\d{1,4}[a-zа-яіїєґ]?)?)(?!\d)",
+                    r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
                     detected,
                     flags=re.IGNORECASE
                 )
@@ -1318,19 +1335,38 @@ async def geocode_address(request):
         query_norm = normalize(query)
         query_latin = latin(query)
 
+        def normalize_house(value):
+            return (
+                str(value or "")
+                .strip()
+                .lower()
+                .replace("‐", "-")
+                .replace("‑", "-")
+                .replace("‒", "-")
+                .replace("–", "-")
+                .replace("—", "-")
+                .replace(" ", "")
+            )
+
+        # Номер будинку виділяємо з початкового рядка,
+        # до нормалізації, яка прибирає дефіси та дроби.
         house_match = re.search(
-            r"(?<!\d)(\d{1,4}[a-zа-яіїєґ]?"
-            r"(?:[-/]\d{1,4}[a-zа-яіїєґ]?)?)(?!\d)",
-            query_norm
+            r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
+            query,
+            flags=re.IGNORECASE
         )
 
-        requested_house = house_match.group(1) if house_match else None
+        requested_house = (
+            normalize_house(house_match.group(1))
+            if house_match else None
+        )
 
         street_query = query_norm
 
-        if requested_house:
+        if house_match:
             street_query = normalize(
-                query_norm.replace(requested_house, " ")
+                query[:house_match.start()] + " " +
+                query[house_match.end():]
             )
 
         # Спочатку шукаємо точний номер, а якщо його немає —
@@ -1388,7 +1424,7 @@ async def geocode_address(request):
             if requested_house and house_variants:
                 for number in house_variants:
                     candidate_query = re.sub(
-                        re.escape(requested_house) + r"(?!\\d)",
+                        re.escape(requested_house) + r"(?!\d)",
                         number,
                         source_query,
                         count=1,
@@ -1425,11 +1461,19 @@ async def geocode_address(request):
 
         street_query_variants = []
         for source_query in source_variants:
-            source_norm = normalize(source_query)
+            source_without_house = source_query
             if requested_house:
-                source_norm = normalize(
-                    source_norm.replace(requested_house, " ")
+                source_house_match = re.search(
+                    r"(?<!\\d)(\\d{1,4}(?:[-/]\\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\\d)",
+                    source_query,
+                    flags=re.IGNORECASE
                 )
+                if source_house_match:
+                    source_without_house = (
+                        source_query[:source_house_match.start()] + " " +
+                        source_query[source_house_match.end():]
+                    )
+            source_norm = normalize(source_without_house)
             if source_norm and source_norm not in street_query_variants:
                 street_query_variants.append(source_norm)
 
@@ -1443,11 +1487,12 @@ async def geocode_address(request):
         house_priority = {}
         if requested_house:
             for number in house_variants:
-                if number == requested_house:
-                    house_priority[number] = 0
-                elif number.isdigit() and requested_house.isdigit():
-                    house_priority[number] = abs(
-                        int(number) - int(requested_house)
+                normalized_number = normalize_house(number)
+                if normalized_number == requested_house:
+                    house_priority[normalized_number] = 0
+                elif normalized_number.isdigit() and requested_house.isdigit():
+                    house_priority[normalized_number] = abs(
+                        int(normalized_number) - int(requested_house)
                     )
         
         is_metro_query = bool(
@@ -1827,7 +1872,7 @@ async def geocode_address(request):
 
             name = str(item.get("name") or "")
             street = str(item.get("street") or "")
-            house = normalize(item.get("housenumber") or "")
+            house = normalize_house(item.get("housenumber") or "")
             city = str(item.get("city") or "")
             formatted = str(item.get("formatted") or "")
 
@@ -1846,9 +1891,9 @@ async def geocode_address(request):
             if not street_candidate:
                 name_is_street = bool(
                     re.search(
-                        r"\\b(вулиця|вул|улица|ул|street|str|"
+                        r"\b(вулиця|вул|улица|ул|street|str|"
                         r"проспект|просп|avenue|бульвар|бул|"
-                        r"провулок|пров|lane|road|шосе)\\b",
+                        r"провулок|пров|lane|road|шосе)\b",
                         name.lower()
                     )
                 )
@@ -2632,11 +2677,12 @@ async def find_location_in_announcement(text):
         "обов'язки", "вимоги", "телефон",
         "контакт", "грн", "година", "години",
         "ранку", "вечора", "поверх", "поверхів",
-        "осіб", "людей", "мм", "см",
+        "осіб", "людей", "мм", "см", "м", "кв", "квм",
 
         # Будівельні роботи
-        "штукатурка", "малярка", "плитка",
-        "будівництво",
+        "штукатурка", "штукатурку", "штукатурки", "штукатуркою",
+        "малярка", "малярку", "малярки", "плитка", "плитку",
+        "будівництво", "будівництва",
 
         # Службові слова, які не є назвами вулиць
         "до", "з", "із", "від", "на", "по",
@@ -2706,9 +2752,23 @@ async def find_location_in_announcement(text):
                 street_name = match.group(1).strip()
                 house_number = match.group(2).strip()
 
-                if norm(street_name) in forbidden:
+                street_words = norm(street_name).split()
+                if (
+                    norm(street_name) in forbidden
+                    or (street_words and street_words[0] in forbidden)
+                ):
                     continue
-                    
+
+                # Не сприймаємо площу, вагу й оплату як номер будинку.
+                after_number = prepared[match.end(2):]
+                if re.match(
+                    r"\s*(?:кв\.?\s*м(?:\b|$)|м(?:²|2)?\b|см\b|мм\b|"
+                    r"кг\b|грн\b|%|чол\.?\b|люд(?:ей|ини?)?\b)",
+                    after_number,
+                    flags=re.IGNORECASE
+                ):
+                    continue
+
                 # Діапазон чисел (наприклад, 2-3) не є номером будинку.
                 if re.fullmatch(
                     r"\d{1,4}\s*[-–—]\s*\d{1,4}",

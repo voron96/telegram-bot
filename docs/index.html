@@ -985,7 +985,7 @@ async function searchAddress() {
 
   // Визначаємо, чи введено номер будинку.
   const houseMatch = query.match(
-    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*(?:,|$))/i
+    /(?:^|\s)(\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?)(?=\s*(?:,|$))/i
   );
 
   const requestedHouse = houseMatch
@@ -1055,11 +1055,11 @@ async function searchAddress() {
 
         const lineMatch = String(
           item.address_line1 || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+        ).match(/\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?/i);
 
         const formattedMatch = String(
           item.formatted || ''
-        ).match(/\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?/i);
+        ).match(/\d+(?:[-/]\d+)?(?:[-/]?[а-яa-z])?/i);
 
         const houseNumber =
           directHouse ||
@@ -1656,14 +1656,20 @@ async function searchAddress() {
   // 14. ПОШУК БУДИНКУ
   // --------------------------------------------------
 
-function findExactHouse(results, houseNumber) {
-  const wantedNumber = String(houseNumber)
+function normalizeHouseNumber(value) {
+  return String(value || '')
     .toLowerCase()
+    .replace(/[‐‑‒–—]/g, '-')
+    .replace(/\s+/g, '')
     .trim();
+}
+
+function findExactHouse(results, houseNumber) {
+  const wantedNumber = normalizeHouseNumber(houseNumber);
 
   const matches = results.filter(function(item) {
     return (
-      String(item.housenumber || '').toLowerCase().trim() === wantedNumber &&
+      normalizeHouseNumber(item.housenumber) === wantedNumber &&
       (
         nameMatches(item.street, placeName) ||
         nameMatches(item.name, placeName) ||
@@ -1806,29 +1812,10 @@ function findNearbyHouse(results, houseNumber) {
         resultMessage = '✅ Знайдено точну адресу:';
 
       } else {
-        // Якщо номер містить літеру або частину через /,
-        // пробуємо знайти основний номер.
-
-        const baseMatch = requestedHouse.match(/^(\d+)/);
-        const baseHouse = baseMatch ? baseMatch[1] : '';
-
-        if (baseHouse && baseHouse !== requestedHouse) {
-          const baseResults = await searchAll(
-            placeName + ' ' + baseHouse + ', Київ'
-          );
-
-          selectedPlace = findExactHouse(
-            baseResults,
-            baseHouse
-          );
-
-          if (selectedPlace) {
-            resultMessage =
-              '⚠️ Точний номер не знайдено. Показано будинок ' +
-              baseHouse + ':';
-          }
-        }
-
+        // Для складних номерів (15-А, 15/2) не підміняємо
+        // адресу будинком 15: це може вказати не на той під'їзд
+        // або корпус. Для них потрібен точний збіг.
+        
         // Якщо точного будинку немає,
         // окремо шукаємо сусідні номери.
 
@@ -2171,6 +2158,38 @@ function findNearbyHouse(results, houseNumber) {
     }
 
     showSelectedPlace(selectedPlace, resultMessage);
+
+    // Автоматичне підтвердження результату з оголошення.
+    // Якщо в запиті був номер будинку, не зберігаємо просто вулицю
+    // замість не знайденого будинку.
+    const exactOrNearbyHouseFound = (
+      resultMessage.includes('точну адресу') ||
+      resultMessage.includes('найближчий будинок') ||
+      resultMessage.includes('Показано будинок')
+    );
+
+    const safeToAutoSave = (
+      !requestedHouse ||
+      exactOrNearbyHouseFound
+    );
+
+    if (
+      shouldAutoSaveThisSearch &&
+      mode === 'vacancy' &&
+      safeToAutoSave
+    ) {
+      setStatus('Адресу знайдено. Автоматично підтверджуємо позначку...');
+      saveButton.click();
+    } else if (
+      shouldAutoSaveThisSearch &&
+      requestedHouse &&
+      !safeToAutoSave
+    ) {
+      setStatus(
+        'Точний і найближчий будинок не знайдено. ' +
+        'Позначку автоматично не ставимо, щоб не вказати неправильне місце.'
+      );
+    }
 
     resultsBox.style.display = 'none';
     resultsBox.innerHTML = '';
