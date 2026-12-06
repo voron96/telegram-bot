@@ -1198,20 +1198,45 @@ def load_street_dictionary():
 
 
 def get_street_name_variants(query):
-    """Повертає початкову назву та всі відповідники зі словника."""
+    """Повертає початкову назву та всі сучасні відповідники зі словника."""
+    import unicodedata
+
     original = str(query or "").strip()
     variants = [original]
-
     if not original:
         return variants
+
+    def dictionary_normalize(value):
+        value = unicodedata.normalize("NFKC", str(value or "").lower())
+        value = value.replace("ё", "е")
+        value = re.sub(r"[’']", "", value)
+        value = re.sub(r"[‐‑‒–—-]", " ", value)
+        value = re.sub(
+            r"\b(вулиця|вул|улица|ул|street|str|проспект|просп|пр-т|бульвар|бул|провулок|пров|площа|пл)\b",
+            " ", value
+        )
+        value = re.sub(r"[^a-zа-яіїєґ0-9\s]", " ", value)
+        return re.sub(r"\s+", " ", value).strip()
+
+    normalized_original = dictionary_normalize(original)
 
     for entry in load_street_dictionary().get("aliases", []):
         old_name = str(entry.get("old_name") or "").strip()
         if not old_name:
             continue
 
-        pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
-        if not re.search(pattern, original, flags=re.IGNORECASE):
+        normalized_old = dictionary_normalize(old_name)
+        if not normalized_old:
+            continue
+
+        words = normalized_old.split()
+        if len(words) == 1 and len(words[0]) >= 5 and words[0].endswith(("а", "я")):
+            stem = re.escape(words[0][:-1])
+            old_pattern = r"(?<!\w)" + stem + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
+        else:
+            old_pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
+
+        if not re.search(old_pattern, normalized_original, flags=re.IGNORECASE):
             continue
 
         targets = entry.get("new_names") or []
@@ -1223,14 +1248,7 @@ def get_street_name_variants(query):
             target = str(target or "").strip()
             if not target:
                 continue
-
-            updated = re.sub(
-                pattern,
-                target,
-                original,
-                count=1,
-                flags=re.IGNORECASE
-            )
+            updated = re.sub(old_pattern, target, original, count=1, flags=re.IGNORECASE)
             if updated not in variants:
                 variants.append(updated)
 
@@ -1238,16 +1256,10 @@ def get_street_name_variants(query):
             print("STREET DICTIONARY MATCH:", old_name, "->", variants[1])
         elif len(variants) > 2:
             print("STREET DICTIONARY AMBIGUOUS:", old_name, "->", variants[1:])
-        break
 
     if len(variants) == 1:
-        print(
-            "STREET DICTIONARY: збігів немає — шукаю початкову назву:",
-            original
-        )
-
+        print("STREET DICTIONARY: збігів немає — шукаю початкову назву:", original)
     return variants
-
 
 def apply_street_name_dictionary(query):
     """Замінює лише однозначний збіг; неоднозначні назви не вгадує."""
@@ -2592,6 +2604,11 @@ async def find_location_in_announcement(text):
         if not name:
             return
 
+        # Кожна знайдена вулиця проходить через спільний словник.
+        # Неоднозначні назви залишаються без автоматичної підміни.
+        if kind in ("street", "address"):
+            name = apply_street_name_dictionary(name)
+
         key = (kind, norm(name), norm(house or ""))
 
         if not key[1]:
@@ -2977,12 +2994,16 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
-    # Якщо знайдено адресу з номером будинку,
-    # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
-    if address_candidates:
-        candidates = address_candidates
-    else:
-        candidates = fallback_candidates
+    # Не відкидаємо метро, орієнтири й інші адреси, якщо знайдено
+    # одну адресу з номером. Перевірку відповідності виконає геокодер.
+    candidates = []
+    for candidate in address_candidates + fallback_candidates:
+        key = (candidate["kind"], norm(candidate["name"]), norm(candidate.get("house") or ""))
+        if not any(
+            (old["kind"], norm(old["name"]), norm(old.get("house") or "")) == key
+            for old in candidates
+        ):
+            candidates.append(candidate)
 
     if not candidates:
         print("AUTO LOCATION: чітке місце не розпізнано")
