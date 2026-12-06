@@ -1034,6 +1034,12 @@ async function searchAddress() {
         text: searchText
       });
 
+      // Автопошук вакансії без населеного пункту обмежений Києвом.
+      // Ручний пошук використовує Київ і Київську область.
+      if (shouldAutoSaveThisSearch) {
+        params.set('scope', 'kyiv');
+      }
+
       const response = await fetch(
         MAP_API_URL + '/api/geocode?' + params.toString()
       );
@@ -1086,7 +1092,9 @@ async function searchAddress() {
           objectClass: item.category || '',
           addressType: item.address_type || '',
 
-          source: 'geoapify'
+          source: 'geoapify',
+          houseMatch: item.house_match || '',
+          housePriority: Number(item.house_priority || 0)
         };
 
       }).filter(function(item) {
@@ -1272,7 +1280,8 @@ async function searchAddress() {
     (searchAddress.cache = new Map());
 
   async function searchAll(searchText) {
-    const cacheKey = normalize(searchText);
+    const cacheKey = normalize(searchText) +
+      (shouldAutoSaveThisSearch ? '|kyiv' : '|region');
     const now = Date.now();
 
     const cached = cache.get(cacheKey);
@@ -1684,6 +1693,7 @@ function findExactHouse(results, houseNumber) {
   const matches = results.filter(function(item) {
     return (
       normalizeHouseNumber(item.housenumber) === wantedNumber &&
+      item.houseMatch === 'exact' &&
       (
         nameMatches(item.street, placeName) ||
         nameMatches(item.name, placeName) ||
@@ -1721,11 +1731,7 @@ function findNearbyHouse(results, houseNumber) {
     return (
       number !== wantedNumber &&
       Math.abs(number - wantedNumber) <= 4 &&
-      (
-        nameMatches(item.street, placeName) ||
-        nameMatches(item.name, placeName) ||
-        normalize(item.label).includes(normalize(placeName))
-      )
+      item.houseMatch === 'nearby'
     );
   });
 
