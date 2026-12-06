@@ -411,13 +411,13 @@ async def add_pin_button(update, context):
                     ".up.railway.app/api/geocode"
                 )
 
-                timeout = aiohttp.ClientTimeout(total=50)
+                timeout = aiohttp.ClientTimeout(total=12)
                 place = None
 
                 async with aiohttp.ClientSession(
                     timeout=timeout
                 ) as session:
-                    for search_query in search_queries[:10]:
+                    for search_query in search_queries[:3]:
                         print("AUTO MAP SEARCH QUERY:", search_query)
 
                         try:
