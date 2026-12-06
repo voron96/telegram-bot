@@ -1534,8 +1534,17 @@ async def geocode_address(request):
             ]
         )
 
+        
         ranked = []
         seen = set()
+
+        # Чи вказано в самому запиті саме місто Київ.
+        explicit_kyiv = bool(
+            re.search(
+                r"\b(київ|киев|kyiv|kiev)\b",
+                query.lower()
+            )
+        )
 
         for item in results:
             try:
@@ -1578,6 +1587,11 @@ async def geocode_address(request):
             if not (is_kyiv_city or is_kyiv_oblast):
                 continue
 
+            # Якщо в запиті прямо вказано Київ,
+            # не дозволяємо підміняти його містом області.
+            if explicit_kyiv and not is_kyiv_city:
+                continue
+
             name = str(item.get("name") or "")
             street = str(item.get("street") or "")
             house = normalize(item.get("housenumber") or "")
@@ -1591,6 +1605,37 @@ async def geocode_address(request):
             normalized_full = normalize(full_name)
             latin_full = latin(full_name)
 
+            # Перевіряємо відповідність саме назви місця,
+            # а не випадкову схожість усієї адреси.
+            candidate_name = normalize(
+                name + " " + street + " " + city
+            )
+
+            requested_words = set(street_query.split())
+            candidate_words = set(candidate_name.split())
+
+            is_street_search = bool(
+                street_query
+                and not is_metro_query
+                and not is_poi_query
+            )
+
+            if is_street_search:
+                exact_name_match = requested_words.issubset(
+                    candidate_words
+                )
+
+                similar_name_match = (
+                    SequenceMatcher(
+                        None,
+                        latin(street_query),
+                        latin(candidate_name)
+                    ).ratio() >= 0.78
+                )
+
+                if not exact_name_match and not similar_name_match:
+                    continue
+
             score = 0
 
             if query_norm and query_norm in normalized_full:
@@ -1599,14 +1644,11 @@ async def geocode_address(request):
             if query_latin and query_latin in latin_full:
                 score += 100
 
-            requested_words = set(street_query.split())
-            result_words = set(
-                normalize(name + " " + street + " " + formatted).split()
-            )
-
             if requested_words:
-                overlap = len(requested_words & result_words)
-                score += int(40 * overlap / len(requested_words))
+                overlap = len(requested_words & candidate_words)
+                score += int(
+                    40 * overlap / len(requested_words)
+                )
 
             score += int(
                 30 * SequenceMatcher(
@@ -1615,6 +1657,11 @@ async def geocode_address(request):
                     latin(full_name)
                 ).ratio()
             )
+
+            # Перевага місту Київ, якщо місто не було
+            # явно вказане в запиті.
+            if is_kyiv_city and not explicit_kyiv:
+                score += 80
 
             # Перевіряємо точний або сусідній номер.
             if requested_house:
@@ -1712,15 +1759,6 @@ async def geocode_address(request):
         return web.json_response({
             "results": ranked[:30]
         })
-
-    except Exception as error:
-        print("GEOCODING SEARCH ERROR:", repr(error))
-
-        return web.json_response(
-            {"error": "Не вдалося виконати пошук"},
-            status=500
-        )
-
 
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
