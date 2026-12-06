@@ -1484,38 +1484,38 @@ async def geocode_address(request):
                     print("PHOTON SEARCH ERROR:", repr(error))
                     return []
 
-        results = []
+            results = []
 
-        # Geoapify та Photon шукають усі варіанти номерів паралельно.
-        geo_tasks = [
-            search_geoapify(search_query)
-            for search_query in search_queries
-        ]
+            # Geoapify та Photon шукають усі варіанти номерів паралельно.
+            geo_tasks = [
+                search_geoapify(search_query)
+                for search_query in search_queries
+            ]
 
-        photon_tasks = [
-            search_photon(search_query)
-            for search_query in search_queries
-        ]
+            photon_tasks = [
+                search_photon(search_query)
+                for search_query in search_queries
+            ]
 
-        # Nominatim викликаємо один раз, щоб пришвидшити пошук.
-        nominatim_task = search_nominatim(query)
+            # Nominatim викликаємо один раз, щоб пришвидшити пошук.
+            nominatim_task = search_nominatim(query)
 
-        geo_results, photon_results, nominatim_results = (
-            await asyncio.gather(
-                asyncio.gather(*geo_tasks),
-                asyncio.gather(*photon_tasks),
-                nominatim_task
+            geo_results, photon_results, nominatim_results = (
+                await asyncio.gather(
+                    asyncio.gather(*geo_tasks),
+                    asyncio.gather(*photon_tasks),
+                    nominatim_task
+                )
             )
-        )
 
-        # Об'єднуємо результати без дублювання.
-        for provider_list in geo_results:
-            results.extend(provider_list)
+            # Об'єднуємо результати без дублювання.
+            for provider_list in geo_results:
+                results.extend(provider_list)
 
-        results.extend(nominatim_results)
+            results.extend(nominatim_results)
 
-        for provider_list in photon_results:
-            results.extend(provider_list)
+            for provider_list in photon_results:
+                results.extend(provider_list)
 
         print("ALL GEOCODING RESULTS:", len(results))
 
