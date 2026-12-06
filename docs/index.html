@@ -985,16 +985,26 @@ async function searchAddress() {
 
   // Визначаємо, чи введено номер будинку.
   const houseMatch = query.match(
-    /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*$)/i
+    /(?:^|\\s)(\\d+[а-яa-z]?(?:\\/\\d+[а-яa-z]?)?)(?=\\s*(?:,|$))/i
   );
 
   const requestedHouse = houseMatch
     ? houseMatch[1].toLowerCase()
     : '';
 
-  let placeName = requestedHouse
-    ? query.slice(0, houseMatch.index).trim()
-    : query;
+  let placeName = query;
+
+  if (houseMatch) {
+    const beforeHouse = query.slice(0, houseMatch.index).trim();
+    const afterHouse = query
+      .slice(houseMatch.index + houseMatch[0].length)
+      .replace(/^[,\\s]+/, '')
+      .trim();
+
+    placeName = [beforeHouse, afterHouse]
+      .filter(Boolean)
+      .join(', ');
+  }
 
   if (!placeName) {
     setStatus('Введіть назву місця або вулиці.');
@@ -1758,7 +1768,7 @@ function findNearbyHouse(results, houseNumber) {
   
     let results = await searchAll(
       requestedHouse
-        ? placeName + ' ' + requestedHouse + ', Київ'
+        ? placeName + ' ' + requestedHouse
         : placeName
     );
 
@@ -1841,16 +1851,11 @@ function findNearbyHouse(results, houseNumber) {
 
             setStatus('Шукаємо будинок №' + number + '...');
 
-            // Робимо окремі запити до Geoapify та Photon.
-            const nearbyResponses = await Promise.all([
-              searchGeoapify(placeName + ' ' + number + ', Київ'),
-              searchPhoton(placeName + ' ' + number + ', Київ')
-            ]);
-
-            const nearbyResults = [
-              ...nearbyResponses[0],
-              ...nearbyResponses[1]
-            ];
+            // Повторний пошук проходить через той самий серверний
+            // геокодер зі словником та фільтром Києва й області.
+            const nearbyResults = await searchAll(
+              placeName + ' ' + number
+            );
 
             selectedPlace = findExactHouse(
               nearbyResults,
