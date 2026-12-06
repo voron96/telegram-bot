@@ -1034,6 +1034,12 @@ async function searchAddress() {
         text: searchText
       });
 
+      // Автопошук вакансії без населеного пункту обмежений Києвом.
+      // Ручний пошук використовує Київ і Київську область.
+      if (shouldAutoSaveThisSearch) {
+        params.set('scope', 'kyiv');
+      }
+
       const response = await fetch(
         MAP_API_URL + '/api/geocode?' + params.toString()
       );
@@ -1086,7 +1092,9 @@ async function searchAddress() {
           objectClass: item.category || '',
           addressType: item.address_type || '',
 
-          source: 'geoapify'
+          source: 'geoapify',
+          houseMatch: item.house_match || '',
+          housePriority: Number(item.house_priority || 0)
         };
 
       }).filter(function(item) {
@@ -1272,7 +1280,8 @@ async function searchAddress() {
     (searchAddress.cache = new Map());
 
   async function searchAll(searchText) {
-    const cacheKey = normalize(searchText);
+    const cacheKey = normalize(searchText) +
+      (shouldAutoSaveThisSearch ? '|kyiv' : '|region');
     const now = Date.now();
 
     const cached = cache.get(cacheKey);
@@ -1684,11 +1693,7 @@ function findExactHouse(results, houseNumber) {
   const matches = results.filter(function(item) {
     return (
       normalizeHouseNumber(item.housenumber) === wantedNumber &&
-      (
-        nameMatches(item.street, placeName) ||
-        nameMatches(item.name, placeName) ||
-        normalize(item.label).includes(normalize(placeName))
-      )
+      item.houseMatch === 'exact'
     );
   });
 
@@ -1721,11 +1726,7 @@ function findNearbyHouse(results, houseNumber) {
     return (
       number !== wantedNumber &&
       Math.abs(number - wantedNumber) <= 4 &&
-      (
-        nameMatches(item.street, placeName) ||
-        nameMatches(item.name, placeName) ||
-        normalize(item.label).includes(normalize(placeName))
-      )
+      item.houseMatch === 'nearby'
     );
   });
 
@@ -2152,8 +2153,10 @@ function findNearbyHouse(results, houseNumber) {
       resultMessage.includes('точну адресу')
     );
 
+    // Автоматична вакансійна мітка — тільки для точного будинку.
+    // Вулиця або сусідній номер не є підтвердженою адресою.
     const safeToAutoSave = (
-      !requestedHouse ||
+      Boolean(requestedHouse) &&
       exactRequestedHouseFound
     );
 
@@ -2166,12 +2169,12 @@ function findNearbyHouse(results, houseNumber) {
       saveButton.click();
     } else if (
       shouldAutoSaveThisSearch &&
-      requestedHouse &&
       !safeToAutoSave
     ) {
       setStatus(
-        'Точний і найближчий будинок не знайдено. ' +
-        'Позначку автоматично не ставимо, щоб не вказати неправильне місце.'
+        requestedHouse
+          ? 'Точний будинок не знайдено. Позначку автоматично не ставимо.'
+          : 'У оголошенні не вказано номер будинку. Для автоматичної мітки потрібна точна адреса.'
       );
     }
 

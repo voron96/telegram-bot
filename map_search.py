@@ -11,13 +11,16 @@ import unicodedata
 import regex as re
 import aiohttp
 import json
+import sqlite3
+from functools import lru_cache
 
 from difflib import SequenceMatcher
 from aiohttp import web
 
 
-def apply_street_name_dictionary(query):
-    """Підміняє старі назви вулиць на чинні перед геокодуванням."""
+@lru_cache(maxsize=1)
+def load_street_name_dictionary():
+    """Завантажує єдиний словник старих і чинних назв вулиць."""
     dictionary_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         "street_name_dictionary.json"
@@ -25,42 +28,174 @@ def apply_street_name_dictionary(query):
 
     try:
         with open(dictionary_path, "r", encoding="utf-8") as file:
-            dictionary = json.load(file)
+            return json.load(file)
     except FileNotFoundError:
-        print("STREET DICTIONARY: файл не знайдено, пошук без підміни")
-        return query
+        print("STREET DICTIONARY: файл не знайдено")
     except Exception as error:
         print("STREET DICTIONARY ERROR:", repr(error))
-        return query
 
-    updated_query = str(query or "")
+    return {"aliases": []}
+
+
+@lru_cache(maxsize=1)
+def load_geopackage_street_names(database_path=None):
+    """Завантажує повний перелік актуальних назв вулиць з локальної OSM-бази."""
+    database_path = database_path or os.getenv(
+        "MAP_GPKG",
+        "/data/kyiv_addresses.gpkg"
+    )
+
+    if not os.path.isfile(database_path):
+        return []
+
+    names = set()
+
+    try:
+        # Read-only: пошук не змінює локальну базу карти.
+        uri = "file:" + os.path.abspath(database_path) + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=5) as db:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+
+            # У GeoPackage OSM дорожні об'єкти зберігаються в lines
+            # та multilinestrings. Не беремо POI, щоб не плутати їх із вулицями.
+            for table in ("lines", "multilinestrings"):
+                if table not in tables:
+                    continue
+
+                columns = {
+                    row[1]
+                    for row in db.execute(
+                        'PRAGMA table_info("' + table + '")'
+                    )
+                }
+                if "name" not in columns:
+                    continue
+
+                where = "name IS NOT NULL AND TRIM(name) <> ''"
+                if "highway" in columns:
+                    where += " AND highway IS NOT NULL AND TRIM(highway) <> ''"
+                elif "other_tags" in columns:
+                    where += (
+                        " AND other_tags LIKE '%highway%'"
+                    )
+                else:
+                    # Без ознаки highway неможливо надійно відрізнити
+                    # вулиці від річок, будівель та інших об'єктів.
+                    continue
+
+                sql = (
+                    'SELECT DISTINCT name FROM "' + table + '" WHERE ' + where
+                )
+                for row in db.execute(sql):
+                    name = str(row[0] or "").strip()
+                    if name:
+                        names.add(name)
+
+    except Exception as error:
+        print("GEOPACKAGE STREET DICTIONARY ERROR:", repr(error))
+
+    return sorted(names, key=str.casefold)
+
+
+@lru_cache(maxsize=1)
+def get_street_dictionary_names():
+    """Повертає псевдоніми та всі актуальні назви вулиць із GeoPackage."""
+    names = []
+    dictionary = load_street_name_dictionary()
+
     for entry in dictionary.get("aliases", []):
         old_name = str(entry.get("old_name") or "").strip()
+        if old_name:
+            names.append(old_name)
+
+        new_names = entry.get("new_names")
+        if isinstance(new_names, list):
+            names.extend(
+                str(name).strip()
+                for name in new_names
+                if str(name).strip()
+            )
+
         new_name = str(entry.get("new_name") or "").strip()
-        if not old_name or not new_name:
+        if new_name:
+            names.append(new_name)
+
+    names.extend(load_geopackage_street_names())
+    return list(dict.fromkeys(names))
+
+def apply_street_name_dictionary(query):
+    """
+    Застосовує тільки однозначну відповідність зі словника.
+    Якщо старій назві відповідає кілька нових — не вгадує,
+    а залишає початковий запит без змін.
+    """
+    updated_query = str(query or "")
+    dictionary = load_street_name_dictionary()
+
+    for entry in dictionary.get("aliases", []):
+        old_name = str(entry.get("old_name") or "").strip()
+        if not old_name:
+            continue
+
+        new_names = entry.get("new_names")
+        if isinstance(new_names, list):
+            targets = list(dict.fromkeys(
+                str(name).strip()
+                for name in new_names
+                if str(name).strip()
+            ))
+        else:
+            new_name = str(entry.get("new_name") or "").strip()
+            targets = [new_name] if new_name else []
+
+        if len(targets) != 1:
             continue
 
         pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
-        if re.search(pattern, updated_query, flags=re.IGNORECASE):
-            updated_query = re.sub(
-                pattern,
-                new_name,
-                updated_query,
+        match = re.search(pattern, updated_query, flags=re.IGNORECASE)
+        if not match:
+            continue
+
+        replacement = targets[0]
+        prefix_before = updated_query[:match.start()]
+        has_street_prefix = bool(re.search(
+            r"(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
+            r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s*$",
+            prefix_before,
+            flags=re.IGNORECASE
+        ))
+
+        if has_street_prefix:
+            replacement = re.sub(
+                r"^(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
+                r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s+",
+                "",
+                replacement,
                 count=1,
                 flags=re.IGNORECASE
             )
-            print(
-                "STREET DICTIONARY MATCH:",
-                old_name,
-                "->",
-                new_name,
-                "| примітка:",
-                entry.get("note", "")
-            )
-            break
+
+        updated_query = (
+            updated_query[:match.start()]
+            + replacement
+            + updated_query[match.end():]
+        )
+        print(
+            "STREET DICTIONARY MATCH:",
+            old_name,
+            "->",
+            targets[0],
+            "| примітка:",
+            entry.get("note", "")
+        )
+        break
 
     return updated_query
-
 
 async def geocode_address(request):
     import unicodedata
@@ -509,15 +644,15 @@ async def geocode_address(request):
             is_kyiv_city = bool(
                 re.search(r"\\b(київ|киев|kyiv|kiev)\\b", city)
                 or re.fullmatch(
-                    r"(місто\\s+)?(київ|киев|kyiv|kiev)(\\s+city)?",
+                    r"(місто\s+)?(київ|киев|kyiv|kiev)(\s+city)?",
                     state
                 )
             )
 
             is_kyiv_oblast = bool(
                 re.search(
-                    r"(київська|киевская)\\s+область|"
-                    r"kyiv(ska)?\\s+oblast|kyiv\\s+region",
+                    r"(київська|киевская)\s+область|"
+                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
                     state
                 )
             )

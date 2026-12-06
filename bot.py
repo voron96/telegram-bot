@@ -28,6 +28,7 @@ import hashlib
 from urllib.parse import parse_qsl
 from aiohttp import web
 from datetime import datetime, timedelta
+from map_search import apply_street_name_dictionary, get_street_dictionary_names
 
 # ================= НАЛАШТУВАННЯ =================
 
@@ -646,7 +647,9 @@ async def add_pin_button(update, context):
             except Exception as error:
                 print("AUTO MAP ERROR:", repr(error))
 
-        asyncio.create_task(auto_add_marker())
+        # Не створюємо координати окремим фоновим геокодером.
+        # Автор відкриває Mini App: адреса підставляється у поле пошуку,
+        # проходить спільний геокодер і підтверджується в інтерфейсі.
 
     except Exception as error:
         print("ADD PIN BUTTON ERROR:", repr(error))
@@ -1247,6 +1250,12 @@ async def geocode_address(request):
         query = request.query.get("text", "").strip()
 
         original_query = query
+        # Єдиний словник застосовується в серверному геокодері
+        # для ручного пошуку та пошуку з оголошення.
+        query = apply_street_name_dictionary(query)
+        if query != original_query:
+            print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
+
         # Автоматичне розміщення вакансій без населеного пункту
         # обмежуємо містом Києвом. Ручний пошук карти й надалі
         # може охоплювати Київську область.
@@ -1390,7 +1399,7 @@ async def geocode_address(request):
             street_source = re.sub(
                 re.escape(requested_locality_name),
                 " ",
-                original_query,
+                query,
                 count=1,
                 flags=re.IGNORECASE
             )
@@ -1405,10 +1414,9 @@ async def geocode_address(request):
 
         base_search_queries = []
 
-        # Використовуємо тільки назву, яку ввів користувач.
-        # Словникові перейменування вимкнені, щоб не підміняти
-        # одну вулицю іншою навіть у межах того самого міста.
-        source_variants = [original_query]
+        # Після однозначної заміни словником шукаємо чинну назву.
+        # Неоднозначні старі назви словник не підміняє.
+        source_variants = [query]
         dictionary_variants = []
 
         for source_index, source_query in enumerate(source_variants):
@@ -1442,38 +1450,52 @@ async def geocode_address(request):
                 scoped_queries = [candidate_query]
             elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
-            else:
-                # Єдиний стандарт для всіх режимів: без населеного
-                # пункту шукаємо тільки в Києві, не перескакуємо в область.
+            elif auto_kyiv_only:
                 scoped_queries = [
                     candidate_query + ", Київ, Україна"
+                ]
+            else:
+                # Ручний пошук охоплює Київ та Київську область.
+                scoped_queries = [
+                    candidate_query + ", Київ, Україна",
+                    candidate_query + ", Київська область, Україна"
                 ]
 
             for scoped_query in scoped_queries:
                 if scoped_query not in search_queries:
                     search_queries.append(scoped_query)
 
-        # Якщо жоден із запитаних номерів не знайдеться,
-        # окремо шукаємо саму вулицю. Цей запит іде ПІСЛЯ
-        # точного та сусідніх номерів, але лишається в тому самому
-        # населеному пункті (за замовчуванням — тільки Київ).
+        # Якщо жоден номер не знайдеться, окремо шукаємо вулицю
+        # в тому самому населеному пункті та з тим самим режимом області.
         if requested_house and house_match:
+            mapped_house_match = re.search(
+                r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
+                query,
+                flags=re.IGNORECASE
+            )
             street_only_query = (
-                original_query[:house_match.start()] + " " +
-                original_query[house_match.end():]
+                query[:mapped_house_match.start()] + " " +
+                query[mapped_house_match.end():]
+                if mapped_house_match else query
             )
             street_only_query = re.sub(r"\s+", " ", street_only_query).strip()
 
             if street_only_query:
                 if explicit_kyiv_city or explicit_kyiv_oblast or explicit_locality:
-                    street_only_scoped = street_only_query
-                else:
-                    street_only_scoped = (
+                    street_only_scoped_queries = [street_only_query]
+                elif auto_kyiv_only:
+                    street_only_scoped_queries = [
                         street_only_query + ", Київ, Україна"
-                    )
+                    ]
+                else:
+                    street_only_scoped_queries = [
+                        street_only_query + ", Київ, Україна",
+                        street_only_query + ", Київська область, Україна"
+                    ]
 
-                if street_only_scoped not in search_queries:
-                    search_queries.append(street_only_scoped)
+                for street_only_scoped in street_only_scoped_queries:
+                    if street_only_scoped not in search_queries:
+                        search_queries.append(street_only_scoped)
 
         street_query_variants = []
         for source_query in source_variants:
@@ -1911,11 +1933,14 @@ async def geocode_address(request):
             if explicit_kyiv_city and not is_kyiv_city:
                 continue
 
-            # Єдиний стандарт для всіх режимів: якщо населений пункт
-            # не вказаний, результат має бути саме в Києві.
-            if not explicit_locality and not explicit_kyiv_oblast:
-                if not is_kyiv_city:
-                    continue
+            # Автоматичний пошук без населеного пункту — тільки Київ.
+            if (
+                auto_kyiv_only
+                and not explicit_locality
+                and not explicit_kyiv_oblast
+                and not is_kyiv_city
+            ):
+                continue
 
             if explicit_kyiv_oblast and not is_kyiv_oblast:
                 continue
@@ -1984,22 +2009,9 @@ async def geocode_address(request):
                         latin(candidate_name)
                     ).ratio()
 
-                    single_word_street_match = (
-                        len(requested_variant_words) == 1
-                        and len(next(iter(requested_variant_words))) >= 8
-                        and len(candidate_words) == 1
-                        and similarity >= 0.88
-                    )
-
-                    similar_name_match = (
-                        (
-                            similarity >= 0.82
-                            and len(requested_variant_words) >= 2
-                        )
-                        or single_word_street_match
-                    )
-
-                    if exact_name_match or similar_name_match:
+                    # Не приймаємо схожу назву за потрібну вулицю.
+                    # Перейменування вже оброблені точним словником.
+                    if exact_name_match:
                         name_match_found = True
                         break
 
@@ -2776,6 +2788,24 @@ async def find_location_in_announcement(text):
 
         if normalized_line in forbidden:
             continue
+
+        # Розпізнаємо окремий рядок зі старою або чинною назвою
+        # зі словника навіть без префікса «вулиця» та номера.
+        for dictionary_name in get_street_dictionary_names():
+            dictionary_normalized = norm(dictionary_name)
+            dictionary_without_type = re.sub(
+                r"^(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
+                r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s+",
+                "",
+                dictionary_normalized,
+                flags=re.IGNORECASE
+            )
+            if normalized_line in (
+                dictionary_normalized,
+                dictionary_without_type
+            ):
+                add(fallback_candidates, "street", prepared)
+                break
 
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
