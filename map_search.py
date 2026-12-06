@@ -87,7 +87,7 @@ def apply_street_name_dictionary(query):
         if len(targets) != 1:
             continue
 
-        pattern = r"(?<!\\w)" + re.escape(old_name) + r"(?!\\w)"
+        pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
         match = re.search(pattern, updated_query, flags=re.IGNORECASE)
         if not match:
             continue
@@ -95,16 +95,16 @@ def apply_street_name_dictionary(query):
         replacement = targets[0]
         prefix_before = updated_query[:match.start()]
         has_street_prefix = bool(re.search(
-            r"(?:вулиця|вул\\.?|улица|ул\\.?|проспект|просп\\.?|"
-            r"пр-т|бульвар|бул\\.?|б-р|провулок|пров\\.?|площа|пл\\.?)\\s*$",
+            r"(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
+            r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s*$",
             prefix_before,
             flags=re.IGNORECASE
         ))
 
         if has_street_prefix:
             replacement = re.sub(
-                r"^(?:вулиця|вул\\.?|улица|ул\\.?|проспект|просп\\.?|"
-                r"пр-т|бульвар|бул\\.?|б-р|провулок|пров\\.?|площа|пл\\.?)\\s+",
+                r"^(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
+                r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s+",
                 "",
                 replacement,
                 count=1,
@@ -575,15 +575,15 @@ async def geocode_address(request):
             is_kyiv_city = bool(
                 re.search(r"\\b(київ|киев|kyiv|kiev)\\b", city)
                 or re.fullmatch(
-                    r"(місто\\s+)?(київ|киев|kyiv|kiev)(\\s+city)?",
+                    r"(місто\s+)?(київ|киев|kyiv|kiev)(\s+city)?",
                     state
                 )
             )
 
             is_kyiv_oblast = bool(
                 re.search(
-                    r"(київська|киевская)\\s+область|"
-                    r"kyiv(ska)?\\s+oblast|kyiv\\s+region",
+                    r"(київська|киевская)\s+область|"
+                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
                     state
                 )
             )
