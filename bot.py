@@ -2716,7 +2716,7 @@ async def find_location_in_announcement(text):
                 continue
 
             old_pattern = (
-                r"(?<!\\w)" + re.escape(norm(old_name)) + r"(?!\\w)"
+                r"(?<!\w)" + re.escape(norm(old_name)) + r"(?!\w)"
             )
             if not re.search(old_pattern, normalized_line):
                 continue
