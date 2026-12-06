@@ -373,101 +373,147 @@ async def add_pin_button(update, context):
                 )
                 timeout = aiohttp.ClientTimeout(total=50)
                 best_place = None
-                best_score = float("-inf")
                 best_detected = ""
 
-                # Перевіряємо кожного кандидата. Адреса з номером
-                # має перевагу над вулицею, метро чи орієнтиром.
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    for detected_candidate in detected_candidates[:10]:
-                        detected = str(detected_candidate or "").strip()
-                        if not detected:
+                # Використовуємо першу адресу з оголошення.
+                # Пізніші орієнтири не можуть перемогти її за рейтингом.
+                detected = str(detected_candidates[0] or "").strip()
+                if not detected:
+                    print("AUTO MAP: перший кандидат порожній")
+                    return
+
+                print("AUTO MAP FIRST CANDIDATE:", detected)
+
+                detected_variants = get_street_name_variants(detected)
+                if len(detected_variants) > 2:
+                    print(
+                        "AUTO MAP: неоднозначна стара назва; "
+                        "автоматичну мітку не створюю:",
+                        detected
+                    )
+                    return
+
+                detected_house = re.search(
+                    r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
+                    detected,
+                    flags=re.IGNORECASE
+                )
+
+                try:
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        async with session.get(
+                            api_url,
+                            params={"text": detected}
+                        ) as response:
+                            if response.status != 200:
+                                print(
+                                    "AUTO MAP GEOCODE HTTP ERROR:",
+                                    response.status,
+                                    detected
+                                )
+                                return
+                            geocode_data = await response.json()
+                except Exception as error:
+                    print(
+                        "AUTO MAP GEOCODE REQUEST ERROR:",
+                        detected,
+                        repr(error)
+                    )
+                    return
+
+                results = geocode_data.get("results", [])
+                print("AUTO MAP FIRST CANDIDATE RESULTS:", detected, results[:10])
+
+                # Населений пункт у запиті має збігатися з результатом.
+                locality_match = re.search(
+                    r",\s*([^,]+),\s*Київська область(?:,|$)",
+                    detected,
+                    flags=re.IGNORECASE
+                )
+                requested_locality = (
+                    locality_match.group(1).strip()
+                    if locality_match else ""
+                )
+
+                valid_places = []
+                requested_number = (
+                    normalize_house_number(detected_house.group(1))
+                    if detected_house else ""
+                )
+
+                for place in results:
+                    # Автоматична мітка для адреси можлива тільки
+                    # за точним номером будинку, без nearby fallback.
+                    if detected_house:
+                        if place.get("house_match") != "exact":
                             continue
-
-                        print("AUTO MAP SEARCH CANDIDATE:", detected)
-
-                        detected_variants = get_street_name_variants(detected)
-                        if len(detected_variants) > 2:
-                            print(
-                                "AUTO MAP: неоднозначна стара назва; "
-                                "кандидат пропускаю:",
-                                detected
-                            )
-                            continue
-
-                        try:
-                            async with session.get(
-                                api_url,
-                                params={"text": detected}
-                            ) as response:
-                                if response.status != 200:
-                                    print(
-                                        "AUTO MAP GEOCODE HTTP ERROR:",
-                                        response.status,
-                                        detected
-                                    )
-                                    continue
-                                geocode_data = await response.json()
-                        except Exception as error:
-                            print(
-                                "AUTO MAP GEOCODE REQUEST ERROR:",
-                                detected,
-                                repr(error)
-                            )
-                            continue
-
-                        results = geocode_data.get("results", [])
-                        print("AUTO MAP CANDIDATE RESULTS:", detected, results[:3])
-
-                        detected_house = re.search(
-                            r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
-                            detected,
-                            flags=re.IGNORECASE
+                        returned_number = normalize_house_number(
+                            place.get("housenumber") or ""
                         )
+                        if returned_number != requested_number:
+                            continue
 
-                        for place in results:
-                            if detected_house and place.get("house_match") not in ("exact", "nearby"):
-                                continue
+                    if requested_locality:
+                        locality_text = " ".join(
+                            str(place.get(key) or "")
+                            for key in ("city", "county", "suburb", "formatted")
+                        ).lower()
+                        locality_text = re.sub(
+                            r"[\W_]+", " ", locality_text,
+                            flags=re.UNICODE
+                        )
+                        expected = re.sub(
+                            r"[\W_]+", " ", requested_locality.lower(),
+                            flags=re.UNICODE
+                        ).strip()
+                        if not re.search(
+                            r"(?<!\w)" + re.escape(expected) + r"(?!\w)",
+                            locality_text
+                        ):
+                            continue
 
-                            try:
-                                score = float(place.get("rank", 0))
-                                latitude = float(place["lat"])
-                                longitude = float(place["lon"])
-                            except (TypeError, ValueError, KeyError):
-                                continue
+                    try:
+                        score = float(place.get("rank", 0))
+                        latitude = float(place["lat"])
+                        longitude = float(place["lon"])
+                    except (TypeError, ValueError, KeyError):
+                        continue
 
-                            if score < 50:
-                                continue
+                    if score < 50:
+                        continue
+                    if not (
+                        49.15 <= latitude <= 51.85
+                        and 29.15 <= longitude <= 32.25
+                    ):
+                        continue
 
-                            if not (
-                                49.15 <= latitude <= 51.85
-                                and 29.15 <= longitude <= 32.25
-                            ):
-                                continue
+                    valid_places.append(place)
 
-                            # Складений номер (15-А, 15/2) приймаємо
-                            # тільки за точного збігу самого номера.
-                            if detected_house:
-                                requested_number = normalize_house_number(
-                                    detected_house.group(1)
-                                )
-                                returned_number = normalize_house_number(
-                                    place.get("housenumber") or ""
-                                )
-                                if "/" in requested_number or "-" in requested_number:
-                                    if place.get("house_match") != "exact" or returned_number != requested_number:
-                                        continue
+                # Одна й та сама точка від різних геокодерів —
+                # дублікат. Різні координати — неоднозначний результат.
+                unique_places = {}
+                for place in valid_places:
+                    key = (
+                        round(float(place["lat"]), 5),
+                        round(float(place["lon"]), 5)
+                    )
+                    if (
+                        key not in unique_places
+                        or float(place.get("rank", 0))
+                        > float(unique_places[key].get("rank", 0))
+                    ):
+                        unique_places[key] = place
 
-                            candidate_score = score
-                            if detected_house and place.get("house_match") == "exact":
-                                candidate_score += 500
-                            elif detected_house and place.get("house_match") == "nearby":
-                                candidate_score += 250
+                if len(unique_places) != 1:
+                    print(
+                        "AUTO MAP: немає одного однозначного результату; "
+                        "мітку не створюю. Кількість:",
+                        len(unique_places)
+                    )
+                    return
 
-                            if candidate_score > best_score:
-                                best_score = candidate_score
-                                best_place = place
-                                best_detected = detected
+                best_place = next(iter(unique_places.values()))
+                best_detected = detected
 
                 if not best_place:
                     print(
@@ -1443,8 +1489,14 @@ async def geocode_address(request):
             r"боярка|гостомель|коцюбинське|чабани|крюківщина|"
             r"білогородка|гатне|хотів|макарів|калинівка|щасливе)\b"
         )
-        explicit_locality = bool(
-            re.search(known_locality_pattern, original_query.lower())
+        requested_locality_match = re.search(
+            known_locality_pattern,
+            original_query.lower()
+        )
+        explicit_locality = bool(requested_locality_match)
+        requested_locality_name = (
+            requested_locality_match.group(0)
+            if requested_locality_match else ""
         )
 
         base_search_queries = []
@@ -1905,6 +1957,21 @@ async def geocode_address(request):
 
             if not (is_kyiv_city or is_kyiv_oblast):
                 continue
+
+            # Не приймаємо однойменну вулицю з іншого населеного пункту.
+            if requested_locality_name:
+                returned_locality = " ".join((
+                    city, county,
+                    str(item.get("suburb") or "").strip(),
+                    formatted_region
+                ))
+                returned_locality = normalize(returned_locality)
+                expected_locality = normalize(requested_locality_name)
+                if not re.search(
+                    r"(?<!\w)" + re.escape(expected_locality) + r"(?!\w)",
+                    returned_locality
+                ):
+                    continue
 
             if explicit_kyiv_city and not is_kyiv_city:
                 continue
