@@ -1405,48 +1405,11 @@ async def geocode_address(request):
 
         base_search_queries = []
 
-        # Початкову назву ніколи не переписуємо.
-        # Словник використовується лише як додатковий пошуковий
-        # варіант для старої назви вулиці Києва.
+        # Використовуємо тільки назву, яку ввів користувач.
+        # Словникові перейменування вимкнені, щоб не підміняти
+        # одну вулицю іншою навіть у межах того самого міста.
         source_variants = [original_query]
         dictionary_variants = []
-
-        if not explicit_locality and not explicit_kyiv_oblast:
-            try:
-                dictionary_path = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)),
-                    "street_name_dictionary.json"
-                )
-                with open(dictionary_path, "r", encoding="utf-8") as dictionary_file:
-                    dictionary_data = json.load(dictionary_file)
-
-                requested_street_key = normalize(street_query)
-
-                for alias in dictionary_data.get("aliases", []):
-                    old_name = normalize(alias.get("old_name", ""))
-                    if not old_name or old_name != requested_street_key:
-                        continue
-
-                    current_names = []
-                    if alias.get("new_name"):
-                        current_names.append(alias["new_name"])
-                    current_names.extend(alias.get("new_names", []))
-
-                    for current_name in current_names:
-                        current_name = str(current_name or "").strip()
-                        if not current_name:
-                            continue
-
-                        if requested_house and house_match:
-                            current_name += " " + house_match.group(1)
-
-                        if current_name not in dictionary_variants:
-                            dictionary_variants.append(current_name)
-
-            except Exception as dictionary_error:
-                print("STREET DICTIONARY READ ERROR:", repr(dictionary_error))
-
-        source_variants.extend(dictionary_variants)
 
         for source_index, source_query in enumerate(source_variants):
             if source_index > 0 and (
