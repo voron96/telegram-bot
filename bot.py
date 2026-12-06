@@ -341,7 +341,7 @@ async def add_pin_button(update, context):
             )
         ]])
 
-        # 1. Публікуємо кнопку.
+        # Публікуємо кнопку під оголошенням.
         sent = await msg.reply_text(
             f"Автор оголошення: {user_link(user)}",
             reply_markup=keyboard,
@@ -349,7 +349,8 @@ async def add_pin_button(update, context):
             disable_notification=True
         )
 
-        # 2. Зберігаємо запит.
+        # Зберігаємо запит, щоб Mini App перевірила автора
+        # і дозволила йому підтвердити мітку на самій карті.
         with sqlite3.connect(MAP_DB) as db:
             db.execute("""
                 INSERT INTO pending_map_requests
@@ -366,9 +367,8 @@ async def add_pin_button(update, context):
                 sent.message_id
             ))
 
-        loop = asyncio.get_running_loop()
-        started_at = loop.time()
-
+        # Якщо користувач не відкриє карту або не підтвердить мітку,
+        # запит автоматично завершиться після закінчення терміну.
         asyncio.create_task(
             expire_map_request(
                 context,
@@ -377,181 +377,6 @@ async def add_pin_button(update, context):
                 sent.message_id
             )
         )
-
-        # 3. Фонове автоматичне розміщення.
-        async def auto_add_marker():
-            try:
-                print("AUTO MAP: починаю зчитування оголошення")
-
-                detected = await find_location_in_announcement(
-                    message_text
-                )
-
-                if not detected:
-                    print("AUTO MAP: місце не розпізнано")
-                    return
-
-                print("AUTO MAP SEARCH:", detected)
-
-                api_url = (
-                    "https://telegram-bot-production-b3fe24ca"
-                    ".up.railway.app/api/geocode"
-                )
-
-                timeout = aiohttp.ClientTimeout(total=50)
-
-                async with aiohttp.ClientSession(
-                    timeout=timeout
-                ) as session:
-                    async with session.get(
-                        api_url,
-                        params={"text": detected}
-                    ) as response:
-
-                        if response.status != 200:
-                            print(
-                                "AUTO MAP GEOCODE HTTP ERROR:",
-                                response.status
-                            )
-                            return
-
-                        geocode_data = await response.json()
-
-                results = geocode_data.get("results", [])
-
-                print(
-                    "AUTO MAP RANKED RESULTS:",
-                    results[:5]
-                )
-
-                if not results:
-                    print(
-                        "AUTO MAP: точного відповідного місця не знайдено"
-                    )
-                    return
-
-                # Сервер уже відсортував результати за відповідністю.
-                place = results[0]
-
-                latitude = float(place["lat"])
-                longitude = float(place["lon"])
-
-                if not (
-                    49.15 <= latitude <= 51.85
-                    and 29.15 <= longitude <= 32.25
-                ):
-                    print("AUTO MAP: координати поза межами карти")
-                    return
-
-                # Не створюємо мітку з низькою відповідністю.
-                try:
-                    score = float(place.get("rank", 0))
-                except (TypeError, ValueError):
-                    score = 0
-
-                if score < 50:
-                    print(
-                        "AUTO MAP: недостатня відповідність:",
-                        score
-                    )
-                    return
-
-                label = str(
-                    place.get("formatted")
-                    or place.get("name")
-                    or detected
-                )[:200]
-
-                print(
-                    "AUTO MAP: результат перевірено, "
-                    "очікую завершення 45 секунд"
-                )
-
-                # 4. Чекаємо до 45 секунд від публікації кнопки.
-                elapsed = loop.time() - started_at
-                remaining = max(0, 45 - elapsed)
-
-                if remaining:
-                    await asyncio.sleep(remaining)
-
-                # 5. Перевіряємо, чи запит досі очікує ручного підтвердження.
-                created = datetime.utcnow()
-                marker_expires = created + timedelta(hours=12)
-
-                with sqlite3.connect(MAP_DB) as db:
-                    pending = db.execute("""
-                        SELECT request_id
-                        FROM pending_map_requests
-                        WHERE request_id = ?
-                    """, (request_id,)).fetchone()
-
-                    if not pending:
-                        print(
-                            "AUTO MAP: запит уже використано вручну "
-                            "або він прострочений"
-                        )
-                        return
-
-                    cursor = db.execute("""
-                        INSERT INTO vacancy_markers
-                        (
-                            user_id, chat_id, message_id, text,
-                            latitude, longitude, label,
-                            created_at, expires_at,
-                            button_message_id, is_closed
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    """, (
-                        user.id,
-                        msg.chat_id,
-                        msg.message_id,
-                        message_text,
-                        latitude,
-                        longitude,
-                        label,
-                        created.isoformat(),
-                        marker_expires.isoformat(),
-                        sent.message_id
-                    ))
-
-                    marker_id = cursor.lastrowid
-
-                    db.execute("""
-                        DELETE FROM pending_map_requests
-                        WHERE request_id = ?
-                    """, (request_id,))
-
-                # 6. Міняємо кнопку на перегляд мітки.
-                view_url = (
-                    "https://t.me/PartTimeJobHub_bot_bot"
-                    f"?startapp=marker_{marker_id}"
-                )
-
-                view_keyboard = InlineKeyboardMarkup([[
-                    InlineKeyboardButton(
-                        "🗺 Переглянути оголошення на карті",
-                        url=view_url
-                    )
-                ]])
-
-                await context.bot.edit_message_reply_markup(
-                    chat_id=msg.chat_id,
-                    message_id=sent.message_id,
-                    reply_markup=view_keyboard
-                )
-
-                print(
-                    "AUTO MAP MARKER SAVED:",
-                    marker_id,
-                    label,
-                    latitude,
-                    longitude
-                )
-
-            except Exception as error:
-                print("AUTO MAP ERROR:", repr(error))
-
-        asyncio.create_task(auto_add_marker())
 
     except Exception as error:
         print("ADD PIN BUTTON ERROR:", repr(error))
