@@ -2677,7 +2677,7 @@ async def find_location_in_announcement(text):
         "обов'язки", "вимоги", "телефон",
         "контакт", "грн", "година", "години",
         "ранку", "вечора", "поверх", "поверхів",
-        "осіб", "людей", "мм", "см",
+        "осіб", "людей", "мм", "см", "м", "кв", "квм",
 
         # Будівельні роботи
         "штукатурка", "штукатурку", "штукатурки", "штукатуркою",
@@ -2752,7 +2752,11 @@ async def find_location_in_announcement(text):
                 street_name = match.group(1).strip()
                 house_number = match.group(2).strip()
 
-                if norm(street_name) in forbidden:
+                street_words = norm(street_name).split()
+                if (
+                    norm(street_name) in forbidden
+                    or (street_words and street_words[0] in forbidden)
+                ):
                     continue
 
                 # Не сприймаємо площу, вагу й оплату як номер будинку.
