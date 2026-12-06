@@ -1473,7 +1473,7 @@ async function searchAddress() {
     // Geoapify може повернути реальну вулицю в полі street,
     // але не заповнити result_type/category/address_type.
     // Не відкидаємо такий результат лише через порожній тип.
-    const explicitStreetName = /\\b(вулиця|вул\\.?|улица|ул\\.?|street|str\\.?|road|проспект|просп\\.?|бульвар|бул\\.?|провулок|пров\\.?|шосе)\\b/i.test(name);
+    const explicitStreetName = /(?:^|[^\\p{L}\\p{N}])(?:вулиця|вул\\.?|улица|ул\\.?|street|str\\.?|road|проспект|просп\\.?|бульвар|бул\\.?|провулок|пров\\.?|шосе)(?=$|[^\\p{L}\\p{N}])/iu.test(name);
 
     return (
       Boolean(street) ||
