@@ -1693,12 +1693,7 @@ function findExactHouse(results, houseNumber) {
   const matches = results.filter(function(item) {
     return (
       normalizeHouseNumber(item.housenumber) === wantedNumber &&
-      item.houseMatch === 'exact' &&
-      (
-        nameMatches(item.street, placeName) ||
-        nameMatches(item.name, placeName) ||
-        normalize(item.label).includes(normalize(placeName))
-      )
+      item.houseMatch === 'exact'
     );
   });
 
