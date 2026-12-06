@@ -117,6 +117,15 @@ async function searchAddress() {
       '$1Охматдит'
     );
 
+  // Населений пункт може бути до або після адреси.
+  // Без нього адресний пошук обмежується Києвом.
+  const localityNames = ['Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Петропавлівська Борщагівка','Софіївська Борщагівка','Чабани','Гатне','Крюківщина'];
+  const requestedLocality = localityNames.find(name => normalize(query).includes(normalize(name))) || '';
+  if (requestedLocality) {
+    query = query.replace(new RegExp(requestedLocality.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&'), 'iu'), ' ')
+      .replace(/\\s+/g, ' ').replace(/^[,\\s]+|[,\\s]+$/g, '');
+  }
+
   // Визначаємо, чи введено номер будинку.
   const houseMatch = query.match(
     /(?:^|\s)(\d+[а-яa-z]?(?:\/\d+[а-яa-z]?)?)(?=\s*$)/i
@@ -917,11 +926,18 @@ function findExactHouse(results, houseNumber) {
     // Спочатку виконуємо один загальний пошук.
 
   
-    let results = await searchAll(
-      requestedHouse
-        ? placeName + ' ' + requestedHouse + ', Київ'
-        : placeName
-    );
+    const searchLocality = requestedLocality || 'Київ';
+    const scopedQuery = requestedHouse
+      ? placeName + ' ' + requestedHouse + ', ' + searchLocality
+      : placeName + ', ' + searchLocality;
+
+    let results = await searchAll(scopedQuery);
+
+    function belongsToRequestedLocality(item) {
+      const addressText = normalize([item.city,item.suburb,item.county,item.label].filter(Boolean).join(' '));
+      return addressText.includes(normalize(searchLocality));
+    }
+    results = results.filter(belongsToRequestedLocality);
 
     // Якщо очищений запит не дав відповідного результату,
     // пробуємо початковий текст.
@@ -935,9 +951,9 @@ function findExactHouse(results, houseNumber) {
         );
       })
     ) {
-      const originalResults = await searchAll(originalQuery);
+      const originalResults = await searchAll(originalQuery + ', ' + searchLocality);
 
-      results = results.concat(originalResults);
+      results = results.concat(originalResults.filter(belongsToRequestedLocality));
     }
 
     
