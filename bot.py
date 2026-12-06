@@ -392,7 +392,19 @@ async def add_pin_button(update, context):
                     print("AUTO MAP: місце не розпізнано")
                     return
 
-                print("AUTO MAP SEARCH:", detected)
+                # Парсер може повернути кілька кандидатів.
+                # Перевіряємо їх по черзі через той самий серверний пошук,
+                # а не передаємо список як одну адресу.
+                if isinstance(detected, str):
+                    search_queries = [detected]
+                else:
+                    search_queries = [
+                        str(item).strip()
+                        for item in detected
+                        if str(item).strip()
+                    ]
+
+                print("AUTO MAP SEARCH CANDIDATES:", search_queries)
 
                 api_url = (
                     "https://telegram-bot-production-b3fe24ca"
@@ -400,39 +412,73 @@ async def add_pin_button(update, context):
                 )
 
                 timeout = aiohttp.ClientTimeout(total=50)
+                place = None
 
                 async with aiohttp.ClientSession(
                     timeout=timeout
                 ) as session:
-                    async with session.get(
-                        api_url,
-                        params={"text": detected}
-                    ) as response:
+                    for search_query in search_queries[:10]:
+                        print("AUTO MAP SEARCH QUERY:", search_query)
 
-                        if response.status != 200:
+                        try:
+                            async with session.get(
+                                api_url,
+                                params={"text": search_query}
+                            ) as response:
+
+                                if response.status != 200:
+                                    print(
+                                        "AUTO MAP GEOCODE HTTP ERROR:",
+                                        response.status,
+                                        search_query
+                                    )
+                                    continue
+
+                                geocode_data = await response.json()
+
+                        except Exception as search_error:
                             print(
-                                "AUTO MAP GEOCODE HTTP ERROR:",
-                                response.status
+                                "AUTO MAP GEOCODE REQUEST ERROR:",
+                                search_query,
+                                repr(search_error)
                             )
-                            return
+                            continue
 
-                        geocode_data = await response.json()
+                        results = geocode_data.get("results", [])
 
-                results = geocode_data.get("results", [])
+                        print(
+                            "AUTO MAP RANKED RESULTS:",
+                            search_query,
+                            results[:3]
+                        )
 
-                print(
-                    "AUTO MAP RANKED RESULTS:",
-                    results[:5]
-                )
+                        if not results:
+                            continue
 
-                if not results:
+                        candidate = results[0]
+
+                        try:
+                            candidate_score = float(
+                                candidate.get("rank", 0)
+                            )
+                        except (TypeError, ValueError):
+                            candidate_score = 0
+
+                        # Беремо перший достатньо точний результат.
+                        # Сервер уже ранжує точний номер вище сусідніх.
+                        if candidate_score >= 50:
+                            place = candidate
+                            detected = search_query
+                            break
+
+                if not place:
                     print(
-                        "AUTO MAP: точного відповідного місця не знайдено"
+                        "AUTO MAP: жоден кандидат не дав "
+                        "достатньо точного результату"
                     )
                     return
 
-                # Сервер уже відсортував результати за відповідністю.
-                place = results[0]
+                print("AUTO MAP SELECTED PLACE:", place)
 
                 latitude = float(place["lat"])
                 longitude = float(place["lon"])
