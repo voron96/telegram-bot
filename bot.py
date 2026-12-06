@@ -1437,14 +1437,12 @@ async def geocode_address(request):
             elif explicit_kyiv_oblast or explicit_locality:
                 scoped_queries = [candidate_query]
             elif source_index > 0:
-                # Словникові відповідники стосуються перейменувань у Києві.
+                # Відповідники перейменованих вулиць застосовуються лише в Києві.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна"
                 ]
             else:
-                # Ручний пошук карти має знаходити Київ і область.
-                # Автопошук оголошення передає явне ", Київ",
-                # якщо населений пункт в оголошенні не вказаний.
+                # Базовий пошук карти охоплює Київ і Київську область.
                 scoped_queries = [
                     candidate_query + ", Київ, Україна",
                     candidate_query + ", Київська область, Україна"
