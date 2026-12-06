@@ -1197,6 +1197,8 @@ async def find_location_in_announcement(text):
         "підсобники", "підсобник",
         "чоловіки", "жінки", "люди",
         "робити", "працювати",
+        "терміново", "екіпаж", "закрито", "закрита",
+        "закритий", "закриті", "актуально", "неактуально",
 
         # Оплата та умови
         "оплата", "зарплата", "виробіток",
@@ -1233,6 +1235,17 @@ async def find_location_in_announcement(text):
 
         if normalized_line in forbidden:
             continue
+
+        # У коротких оголошеннях назву вулиці часто пишуть
+        # окремим рядком без слова "вулиця" та без номера.
+        # Беремо лише одне слово, щоб не сплутати з описом роботи.
+        if (
+            len(normalized_line.split()) == 1
+            and len(normalized_line) >= 6
+            and not re.search(r"\\d", prepared)
+            and normalized_line not in forbidden
+        ):
+            add(fallback_candidates, "street", prepared)
         
         # 1. Адреси з номером будинку.
         # Не дозволяємо захоплювати довільні слова з оголошення.
