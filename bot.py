@@ -60,13 +60,11 @@ MAP_START_PHOTO_URL = "https://voron96.github.io/telegram-bot/map-start.png"
 
 def download_map_geopackage():
     if os.path.exists(MAP_GPKG) and os.path.getsize(MAP_GPKG) > 10_000_000:
-        print("MAP GEOPACKAGE ALREADY EXISTS ✅")
         return
 
     url = "https://github.com/voron96/telegram-bot/releases/download/v1.0.0/planet_30.181.50.313_30.867.50.586.gpkg"
     temp_file = MAP_GPKG + ".part"
 
-    print("DOWNLOADING MAP GEOPACKAGE...")
 
     try:
         request = urllib.request.Request(
@@ -87,7 +85,6 @@ def download_map_geopackage():
 
         os.replace(temp_file, MAP_GPKG)
 
-        print("MAP GEOPACKAGE DOWNLOADED ✅")
 
     except Exception as error:
         if os.path.exists(temp_file):
@@ -214,7 +211,7 @@ def init_map_db():
                 ADD COLUMN button_message_id INTEGER
             """)
 
-    print("MAP DATABASE READY ✅")
+    print("БАЗА ДАНИХ КАРТИ ГОТОВА ✅")
     
 # ================= ВИДАЛЕННЯ ПРОСТРОЧЕНОЇ КНОПКИ =================
 
@@ -2615,7 +2612,6 @@ def create_background_task(coro):
 async def start_map_server():
     init_map_db()
     download_map_geopackage()
-    inspect_map_geopackage()
 
     app = web.Application(
         middlewares=[map_cors_middleware]
@@ -2687,7 +2683,7 @@ async def start_map_server():
 
     await site.start()
 
-    print(f"MAP SERVER STARTED ON PORT {port} ✅")
+    print(f"КАРТОПЛЯНИЙ СЕРВЕР ЗАПУСТИВСЯ НА ПОРТУ {port} ✅")
 
     return runner
 
@@ -3168,7 +3164,7 @@ def main():
         group=1
     )
 
-    print("BOT STARTED ✅")
+    print("БОТ ЗАПУЩАНИЙ ✅")
 
     app.run_polling(
         drop_pending_updates=True
