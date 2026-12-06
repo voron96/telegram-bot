@@ -122,8 +122,12 @@ async function searchAddress() {
   const localityNames = ['Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Петропавлівська Борщагівка','Софіївська Борщагівка','Чабани','Гатне','Крюківщина'];
   const requestedLocality = localityNames.find(name => normalize(query).includes(normalize(name))) || '';
   if (requestedLocality) {
-    query = query.replace(new RegExp(requestedLocality.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&'), 'iu'), ' ')
-      .replace(/\\s+/g, ' ').replace(/^[,\\s]+|[,\\s]+$/g, '');
+    const localityIndex = query.toLocaleLowerCase('uk-UA').indexOf(requestedLocality.toLocaleLowerCase('uk-UA'));
+    if (localityIndex >= 0) {
+      query = query.slice(0, localityIndex) + ' ' +
+        query.slice(localityIndex + requestedLocality.length);
+    }
+    query = query.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
   }
 
   // Визначаємо, чи введено номер будинку.
@@ -934,8 +938,11 @@ function findExactHouse(results, houseNumber) {
     let results = await searchAll(scopedQuery);
 
     function belongsToRequestedLocality(item) {
-      const addressText = normalize([item.city,item.suburb,item.county,item.label].filter(Boolean).join(' '));
-      return addressText.includes(normalize(searchLocality));
+      const city = normalize(item.city);
+      const suburb = normalize(item.suburb);
+      const wanted = normalize(searchLocality);
+      // Не враховуємо county/область: Боярка не є Києвом.
+      return city === wanted || suburb === wanted;
     }
     results = results.filter(belongsToRequestedLocality);
 
