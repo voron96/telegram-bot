@@ -1245,7 +1245,13 @@ async def geocode_address(request):
         )
 
         results = []
-        timeout = aiohttp.ClientTimeout(total=60)
+
+        # Обмежуємо очікування повільних геокодерів.
+        timeout = aiohttp.ClientTimeout(
+            total=14,
+            connect=4,
+            sock_read=10
+        )
 
         async with aiohttp.ClientSession(
             timeout=timeout,
@@ -1474,43 +1480,42 @@ async def geocode_address(request):
 
                     return output
 
-                except Exception as error:
-                    print("PHOTON SEARCH ERROR:", repr(error))
-                    return []
+            except Exception as error:
+                print("PHOTON SEARCH ERROR:", repr(error))
+                return []
 
-            # Geoapify та Photon шукають усі варіанти паралельно.
-            geo_tasks = [
-                search_geoapify(search_query)
-                for search_query in search_queries
-            ]
+        results = []
 
-            photon_tasks = [
-                search_photon(search_query)
-                for search_query in search_queries
-            ]
+        # Geoapify та Photon шукають усі варіанти номерів паралельно.
+        geo_tasks = [
+            search_geoapify(search_query)
+            for search_query in search_queries
+        ]
 
-            geo_results = await asyncio.gather(*geo_tasks)
-            photon_results = await asyncio.gather(*photon_tasks)
+        photon_tasks = [
+            search_photon(search_query)
+            for search_query in search_queries
+        ]
 
-            # Nominatim запитуємо послідовно, щоб не перевантажувати сервіс.
-            nominatim_results = []
+        # Nominatim викликаємо один раз, щоб пришвидшити пошук.
+        nominatim_task = search_nominatim(query)
 
-            for index, search_query in enumerate(search_queries):
-                if index > 0:
-                    await asyncio.sleep(1.1)
+        geo_results, photon_results, nominatim_results = (
+            await asyncio.gather(
+                asyncio.gather(*geo_tasks),
+                asyncio.gather(*photon_tasks),
+                nominatim_task
+            )
+        )
 
-                found = await search_nominatim(search_query)
-                nominatim_results.extend(found)
+        # Об'єднуємо результати без дублювання.
+        for provider_list in geo_results:
+            results.extend(provider_list)
 
-            for provider_list in geo_results:
-                results.extend(provider_list)
+        results.extend(nominatim_results)
 
-            for provider_list in nominatim_results:
-                results.append(provider_list) if isinstance(provider_list, dict) else None
-
-            results.extend(nominatim_results)
-            for provider_list in photon_results:
-                results.extend(provider_list)
+        for provider_list in photon_results:
+            results.extend(provider_list)
 
         print("ALL GEOCODING RESULTS:", len(results))
 
@@ -1539,8 +1544,7 @@ async def geocode_address(request):
             except (TypeError, ValueError):
                 continue
 
-            # Залишаємо тільки територію Києва
-            # та Київської області.
+            # Залишаємо тільки територію Києва та області.
             if not (
                 49.15 <= lat <= 51.85
                 and 29.15 <= lon <= 32.25
@@ -1611,7 +1615,7 @@ async def geocode_address(request):
                     latin(full_name)
                 ).ratio()
             )
-            
+
             # Перевіряємо точний або сусідній номер.
             if requested_house:
                 if house not in house_priority:
@@ -1619,8 +1623,6 @@ async def geocode_address(request):
 
                 number_position = house_priority[house]
 
-                # Чим ближче номер до запитаного,
-                # тим вищий додатковий бал.
                 score += 700 - number_position * 100
 
                 item["house_match"] = (
@@ -1718,7 +1720,8 @@ async def geocode_address(request):
             {"error": "Не вдалося виконати пошук"},
             status=500
         )
-        
+
+
 # ================= ПІДРАХУНОК ЕМОДЗІ =================
 
 def count_emoji(text: str) -> int:
@@ -1731,7 +1734,6 @@ def count_emoji(text: str) -> int:
     )
 
     return len(pattern.findall(text))
-
 
 # ================= СЛУЖБОВІ ФУНКЦІЇ =================
 
