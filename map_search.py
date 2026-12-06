@@ -115,10 +115,18 @@ async def geocode_address(request):
         else:
             search_queries = [query]
 
+        # Шукаємо окремо в Києві та Київській області.
+        scoped_search_queries = []
+        for search_query in search_queries:
+            for area in ("Київ, Україна", "Київська область, Україна"):
+                scoped_query = f"{search_query}, {area}"
+                if scoped_query not in scoped_search_queries:
+                    scoped_search_queries.append(scoped_query)
+
         print("АДРЕСА ДЛЯ ПОШУКУ:", query)
         print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
         print("РОЗПІЗНАНИЙ НОМЕР:", requested_house)
-        print("ПОШУКОВІ ЗАПИТИ:", search_queries)
+        print("ПОШУКОВІ ЗАПИТИ (КИЇВ І ОБЛАСТЬ):", scoped_search_queries)
 
         # Відповідність номера його пріоритету.
         house_priority = {
@@ -379,24 +387,28 @@ async def geocode_address(request):
             # Geoapify та Photon шукають усі варіанти номерів паралельно.
             geo_tasks = [
                 search_geoapify(search_query)
-                for search_query in search_queries
+                for search_query in scoped_search_queries
             ]
 
             # Photon тимчасово не викликаємо: сервіс часто відмовляє
             # у з'єднанні, а очікування лише затримує відповідь.
             # Geoapify та Nominatim працюють паралельно.
-            nominatim_task = search_nominatim(query)
+            nominatim_tasks = [
+                search_nominatim(search_query)
+                for search_query in scoped_search_queries
+            ]
 
             geo_results, nominatim_results = await asyncio.gather(
                 asyncio.gather(*geo_tasks),
-                nominatim_task
+                asyncio.gather(*nominatim_tasks)
             )
 
             # Об'єднуємо результати без дублювання.
             for provider_list in geo_results:
                 results.extend(provider_list)
 
-            results.extend(nominatim_results)
+            for provider_list in nominatim_results:
+                results.extend(provider_list)
 
         print("ALL GEOCODING RESULTS:", len(results))
 
@@ -419,14 +431,6 @@ async def geocode_address(request):
         ranked = []
         seen = set()
 
-        # Чи вказано в самому запиті саме місто Київ.
-        explicit_kyiv = bool(
-            re.search(
-                r"\b(київ|киев|kyiv|kiev)\b",
-                query.lower()
-            )
-        )
-
         for item in results:
             try:
                 lat = float(item.get("lat"))
@@ -447,29 +451,26 @@ async def geocode_address(request):
             state = str(item.get("state") or "").strip().lower()
             city = str(item.get("city") or "").strip().lower()
 
-            # Саме місто Київ.
+            # Дозволяємо тільки місто Київ або Київську область.
+            # Якщо геокодер не підтвердив адміністративну територію,
+            # результат відкидаємо, а не приймаємо лише за координатами.
             is_kyiv_city = bool(
-                re.search(r"\b(київ|киев|kyiv|kiev)\b", city)
+                re.search(r"\\b(київ|киев|kyiv|kiev)\\b", city)
                 or re.fullmatch(
-                    r"(місто\s+)?(київ|киев|kyiv|kiev)(\s+city)?",
+                    r"(місто\\s+)?(київ|киев|kyiv|kiev)(\\s+city)?",
                     state
                 )
             )
 
-            # Київська область.
             is_kyiv_oblast = bool(
                 re.search(
-                    r"(київська|киевская)\s+область|"
-                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
+                    r"(київська|киевская)\\s+область|"
+                    r"kyiv(ska)?\\s+oblast|kyiv\\s+region",
                     state
                 )
             )
 
-            # Координатні межі вище вже обмежують пошук
-            # територією карти (Київ та Київська область).
-            # Не відкидаємо адресу, якщо провайдер не заповнив
-            # поля city/state у відповіді.
-            if explicit_kyiv and not is_kyiv_city:
+            if not (is_kyiv_city or is_kyiv_oblast):
                 continue
 
             name = str(item.get("name") or "")
