@@ -1075,12 +1075,64 @@ async def get_map_markers(request):
     # ================= ПОШУК АДРЕС GEOAPIFY =================
 
 
+def apply_street_name_dictionary(query):
+    """Звіряє назву вулиці зі словником і замінює лише за наявності збігу."""
+    dictionary_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "street_name_dictionary.json"
+    )
+
+    try:
+        with open(dictionary_path, "r", encoding="utf-8") as file:
+            dictionary = json.load(file)
+    except FileNotFoundError:
+        print("STREET DICTIONARY: файл не знайдено — шукаю початкову назву")
+        return query
+    except Exception as error:
+        print("STREET DICTIONARY ERROR:", repr(error))
+        return query
+
+    updated_query = str(query or "")
+    aliases = dictionary.get("aliases", [])
+
+    for entry in aliases:
+        old_name = str(entry.get("old_name") or "").strip()
+        new_name = str(entry.get("new_name") or "").strip()
+        if not old_name or not new_name:
+            continue
+
+        pattern = r"(?<!\\w)" + re.escape(old_name) + r"(?!\\w)"
+        if re.search(pattern, updated_query, flags=re.IGNORECASE):
+            updated_query = re.sub(
+                pattern,
+                new_name,
+                updated_query,
+                count=1,
+                flags=re.IGNORECASE
+            )
+            print(
+                "STREET DICTIONARY MATCH:",
+                old_name,
+                "->",
+                new_name
+            )
+            return updated_query
+
+    print("STREET DICTIONARY: збігів немає — шукаю початкову назву:", query)
+    return query
+
+
 async def geocode_address(request):
     import unicodedata
     from difflib import SequenceMatcher
 
     try:
         query = request.query.get("text", "").strip()
+
+        original_query = query
+        query = apply_street_name_dictionary(query)
+        if query != original_query:
+            print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
 
         if not query:
             return web.json_response(
