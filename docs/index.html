@@ -1782,7 +1782,7 @@ function findNearbyHouse(results, houseNumber) {
     let results = await searchAll(
   requestedHouse
     ? placeName + ' ' + requestedHouse + ', Київ'
-    : placeName
+    : 'вулиця ' + placeName + ', Київ'
 );
 
 // Якщо шукаємо адресу з номером будинку,
