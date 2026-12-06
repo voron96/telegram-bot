@@ -1336,19 +1336,38 @@ async def geocode_address(request):
         query_norm = normalize(query)
         query_latin = latin(query)
 
+        def normalize_house(value):
+            return (
+                str(value or "")
+                .strip()
+                .lower()
+                .replace("‐", "-")
+                .replace("‑", "-")
+                .replace("‒", "-")
+                .replace("–", "-")
+                .replace("—", "-")
+                .replace(" ", "")
+            )
+
+        # Номер будинку виділяємо з початкового рядка,
+        # до нормалізації, яка прибирає дефіси та дроби.
         house_match = re.search(
-            r"(?<!\d)(\d{1,4}[a-zа-яіїєґ]?"
-            r"(?:[-/]\d{1,4}[a-zа-яіїєґ]?)?)(?!\d)",
-            query_norm
+            r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
+            query,
+            flags=re.IGNORECASE
         )
 
-        requested_house = house_match.group(1) if house_match else None
+        requested_house = (
+            normalize_house(house_match.group(1))
+            if house_match else None
+        )
 
         street_query = query_norm
 
-        if requested_house:
+        if house_match:
             street_query = normalize(
-                query_norm.replace(requested_house, " ")
+                query[:house_match.start()] + " " +
+                query[house_match.end():]
             )
 
         # Спочатку шукаємо точний номер, а якщо його немає —
@@ -1461,11 +1480,12 @@ async def geocode_address(request):
         house_priority = {}
         if requested_house:
             for number in house_variants:
-                if number == requested_house:
-                    house_priority[number] = 0
-                elif number.isdigit() and requested_house.isdigit():
-                    house_priority[number] = abs(
-                        int(number) - int(requested_house)
+                normalized_number = normalize_house(number)
+                if normalized_number == requested_house:
+                    house_priority[normalized_number] = 0
+                elif normalized_number.isdigit() and requested_house.isdigit():
+                    house_priority[normalized_number] = abs(
+                        int(normalized_number) - int(requested_house)
                     )
         
         is_metro_query = bool(
@@ -1845,7 +1865,7 @@ async def geocode_address(request):
 
             name = str(item.get("name") or "")
             street = str(item.get("street") or "")
-            house = normalize(item.get("housenumber") or "")
+            house = normalize_house(item.get("housenumber") or "")
             city = str(item.get("city") or "")
             formatted = str(item.get("formatted") or "")
 
