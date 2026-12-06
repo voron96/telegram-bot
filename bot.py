@@ -1180,51 +1180,20 @@ async def geocode_address(request):
                 query_norm.replace(requested_house, " ")
             )
 
-        # Порядок перевірки сусідніх будинків.
+        # Шукаємо тільки вказаний номер будинку.
+        # Сусідні номери не підставляємо.
         house_variants = []
 
-        if requested_house and requested_house.isdigit():
-            base_house = int(requested_house)
-
-            house_variants = [
-                str(base_house),
-                str(base_house - 1),
-                str(base_house + 1),
-                str(base_house - 2),
-                str(base_house + 2),
-                str(base_house - 3),
-                str(base_house + 3)
-            ]
-
-            house_variants = [
-                number for number in house_variants
-                if int(number) > 0
-            ]
-
-        elif requested_house:
+        if requested_house:
             house_variants = [requested_house]
 
-        # Формуємо окремі пошукові запити.
-        search_queries = []
-
-        if requested_house and house_variants:
-            for number in house_variants:
-                search_queries.append(
-                    re.sub(
-                        re.escape(requested_house) + r"(?!\d)",
-                        number,
-                        query,
-                        count=1,
-                        flags=re.IGNORECASE
-                    )
-                )
-        else:
-            search_queries = [query]
+        # Формуємо пошуковий запит без заміни номера.
+        search_queries = [query]
 
         print("АДРЕСА ДЛЯ ПОШУКУ:", query)
         print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
         print("РОЗПІЗНАНИЙ НОМЕР:", requested_house)
-        print("ПОШУКОВІ ЗАПИТИ:", search_queries)    
+        print("ПОШУКОВІ ЗАПИТИ:", search_queries)
 
         # Відповідність номера його пріоритету.
         house_priority = {
@@ -1249,7 +1218,7 @@ async def geocode_address(request):
                 "User-Agent": "PartTimeJobHub/1.0 (map geocoding)"
             }
         ) as session:
-
+        
             # ------------------------------------------
             # 1. GEOAPIFY
             # ------------------------------------------
