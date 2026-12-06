@@ -809,11 +809,14 @@ function findExactHouse(results, houseNumber) {
       if (selectedPlace) {
         resultMessage = '✅ Знайдено точну адресу:';
       } else {
-        // Не підміняємо введений номер іншим будинком.
-        selectedPlace = findStreet(results);
-        if (selectedPlace) {
-          resultMessage = '⚠️ Будинок №' + requestedHouse + ' не знайдено. Знайдено вулицю:';
-        }
+        // Якщо вказано номер будинку, не можна підставляти
+        // вулицю або сусідній будинок замість точної адреси.
+        setStatus(
+          '❌ Точний будинок №' + requestedHouse +
+          ' не знайдено. Іншу адресу не підставляємо. ' +
+          'Мітку не збережено. Перевірте номер або назву вулиці.'
+        );
+        return;
       }
 
     } else {
