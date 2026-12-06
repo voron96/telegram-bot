@@ -403,6 +403,36 @@ async def add_pin_button(update, context):
                     )
                     return
 
+                # Не ставимо автоматичну мітку, якщо стара назва
+                # має кілька сучасних відповідників або збіги
+                # одночасно знайдені в Києві та області.
+                detected_variants = get_street_name_variants(detected)
+
+                if len(detected_variants) > 2:
+                    print(
+                        "AUTO MAP: неоднозначна стара назва вулиці; "
+                        "потрібне уточнення:",
+                        detected
+                    )
+                    return
+
+                if len(detected_variants) == 2:
+                    found_regions = {
+                        str(item.get("region") or "")
+                        for item in results
+                    }
+
+                    if (
+                        "Київ" in found_regions
+                        and "Київська область" in found_regions
+                    ):
+                        print(
+                            "AUTO MAP: стара назва знайдена "
+                            "і в Києві, і в області; мітку не створюю:",
+                            detected
+                        )
+                        return
+
                 # Якщо в оголошенні є номер будинку, приймаємо
                 # тільки точну адресу, не сусідній будинок.
                 detected_house = re.search(
