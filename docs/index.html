@@ -1051,7 +1051,10 @@ async function searchAddress() {
           objectClass: item.category || '',
           addressType: item.address_type || '',
           rank: Number(item.rank || 0),
-          source: item.source || 'server'
+          source: item.source || 'server',
+          matchedViaOldName: Boolean(item.matched_via_old_name),
+          oldStreetName: item.old_street_name || '',
+          currentStreetName: item.current_street_name || ''
         };
       }).filter(function(item) {
         return validCoordinates(item.lat, item.lon);
@@ -1944,6 +1947,15 @@ function findNearbyHouse(results, houseNumber) {
         'Знайдене місце за межами Києва та області.'
       );
       return;
+    }
+
+    if (selectedPlace.matchedViaOldName) {
+      resultMessage =
+        '✅ Знайдено за старою назвою «' +
+        selectedPlace.oldStreetName +
+        '». Сучасна назва: «' +
+        selectedPlace.currentStreetName +
+        '».';
     }
 
     showSelectedPlace(selectedPlace, resultMessage);
