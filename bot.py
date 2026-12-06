@@ -2789,22 +2789,52 @@ async def find_location_in_announcement(text):
         if normalized_line in forbidden:
             continue
 
-        # Розпізнаємо окремий рядок зі старою або чинною назвою
-        # зі словника навіть без префікса «вулиця» та номера.
-        for dictionary_name in get_street_dictionary_names():
+        # Розпізнаємо назви зі словника навіть без префікса
+        # «вул.» і коли після багатослівної назви стоїть номер.
+        # Довші назви перевіряємо першими, щоб короткий псевдонім
+        # не перехопив частину повної назви вулиці.
+        dictionary_names = sorted(
+            get_street_dictionary_names(),
+            key=lambda value: len(norm(value)),
+            reverse=True
+        )
+        for dictionary_name in dictionary_names:
             dictionary_normalized = norm(dictionary_name)
             dictionary_without_type = re.sub(
-                r"^(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|"
-                r"пр-т|бульвар|бул\.?|б-р|провулок|пров\.?|площа|пл\.?)\s+",
+                r"^(?:вулиця|вул\\.?|улица|ул\\.?|проспект|просп\\.?|"
+                r"пр-т|бульвар|бул\\.?|б-р|провулок|пров\\.?|площа|пл\\.?)\\s+",
                 "",
                 dictionary_normalized,
                 flags=re.IGNORECASE
             )
+            if not dictionary_without_type:
+                continue
+
             if normalized_line in (
                 dictionary_normalized,
                 dictionary_without_type
             ):
                 add(fallback_candidates, "street", prepared)
+                break
+
+            dictionary_address_re = re.compile(
+                r"(?<!\\w)" + re.escape(dictionary_without_type)
+                + r"(?!\\w)\\s*,?\\s+(" + number + r")(?![\\w:])",
+                re.IGNORECASE
+            )
+            dictionary_address_match = dictionary_address_re.search(prepared)
+            if dictionary_address_match:
+                street_name = prepared[
+                    dictionary_address_match.start():
+                    dictionary_address_match.start(1)
+                ].strip(" ,.;:-")
+                house_number = dictionary_address_match.group(1).strip()
+                add(
+                    address_candidates,
+                    "address",
+                    street_name,
+                    house_number
+                )
                 break
 
         # 1. Адреси з номером будинку.
