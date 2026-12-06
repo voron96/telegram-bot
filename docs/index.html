@@ -1271,56 +1271,33 @@ async function searchAddress() {
       return cached.results;
     }
 
-    // Усі три сервіси запускаються паралельно.
-
-    const responses = await Promise.all([
-      searchGeoapify(searchText),
-      searchNominatim(searchText),
-      searchPhoton(searchText)
-    ]);
-
-    const allResults = [
-      ...responses[0],
-      ...responses[1],
-      ...responses[2]
-    ];
-
-    // Прибираємо дублікати, але зберігаємо
-    // додаткові дані з усіх трьох джерел.
+    // Усі режими карти використовують один серверний пошук.
+    // На сервері застосовується словник і перевіряється регіон.
+    const allResults = await searchGeoapify(searchText);
 
     const uniqueResults = [];
-    const seen = new Map();
+    const seen = new Set();
 
     for (const item of allResults) {
+      if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon)) {
+        continue;
+      }
+
+      if (!validCoordinates(item.lat, item.lon)) {
+        continue;
+      }
+
       const key =
         item.lat.toFixed(5) + ',' +
         item.lon.toFixed(5);
 
-      if (!seen.has(key)) {
-        seen.set(key, uniqueResults.length);
-        uniqueResults.push({ ...item });
-      } else {
-        const existing = uniqueResults[seen.get(key)];
-
-        for (const field of Object.keys(item)) {
-          const oldValue = existing[field];
-          const newValue = item[field];
-
-          if (
-            (oldValue === undefined ||
-             oldValue === null ||
-             oldValue === '') &&
-            newValue !== undefined &&
-            newValue !== null &&
-            newValue !== ''
-          ) {
-            existing[field] = newValue;
-          }
-        }
+      if (seen.has(key)) {
+        continue;
       }
-    }
 
-    // Обмежуємо розмір кешу.
+      seen.add(key);
+      uniqueResults.push(item);
+    }
 
     if (cache.size > 60) {
       const firstKey = cache.keys().next().value;
