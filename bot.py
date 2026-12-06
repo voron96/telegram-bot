@@ -448,10 +448,12 @@ async def add_pin_button(update, context):
                             # Складений номер (15-А, 15/2) приймаємо
                             # тільки за точного збігу самого номера.
                             if detected_house:
-                                requested_number = detected_house.group(1).lower().replace(" ", "")
-                                returned_number = str(
+                                requested_number = normalize_house_number(
+                                    detected_house.group(1)
+                                )
+                                returned_number = normalize_house_number(
                                     place.get("housenumber") or ""
-                                ).lower().replace(" ", "")
+                                )
                                 if "/" in requested_number or "-" in requested_number:
                                     if place.get("house_match") != "exact" or returned_number != requested_number:
                                         continue
@@ -1278,6 +1280,28 @@ def apply_street_name_dictionary(query):
     return variants[1] if len(variants) == 2 else str(query or "")
 
 
+def normalize_house_number(value):
+    """Нормалізує запис номера будинку, не змішуючи різні корпуси."""
+    normalized = (
+        str(value or "")
+        .strip()
+        .lower()
+        .replace("‐", "-")
+        .replace("‑", "-")
+        .replace("‒", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace(" ", "")
+    )
+    # 15-А та 15А — однаковий номер; 15/2 і 15-2 лишаються різними.
+    return re.sub(
+        r"(?<=\\d)-(?=[a-zа-яіїєґ]\\b)",
+        "",
+        normalized,
+        flags=re.IGNORECASE
+    )
+
+
 async def geocode_address(request):
     import unicodedata
     from difflib import SequenceMatcher
@@ -1359,17 +1383,7 @@ async def geocode_address(request):
         query_latin = latin(query)
 
         def normalize_house(value):
-            return (
-                str(value or "")
-                .strip()
-                .lower()
-                .replace("‐", "-")
-                .replace("‑", "-")
-                .replace("‒", "-")
-                .replace("–", "-")
-                .replace("—", "-")
-                .replace(" ", "")
-            )
+            return normalize_house_number(value)
 
         # Номер будинку виділяємо з початкового рядка,
         # до нормалізації, яка прибирає дефіси та дроби.
