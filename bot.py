@@ -2982,13 +2982,26 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
-    # Не відкидаємо метро, орієнтири й інші адреси, якщо знайдено
-    # одну адресу з номером. Перевірку відповідності виконає геокодер.
+    # Якщо знайдено конкретну адресу з номером будинку,
+    # перевіряємо всі такі адреси. Метро та орієнтири використовуємо
+    # лише тоді, коли адреси з номером у тексті немає.
+    selected_candidates = (
+        address_candidates if address_candidates else fallback_candidates
+    )
+
     candidates = []
-    for candidate in address_candidates + fallback_candidates:
-        key = (candidate["kind"], norm(candidate["name"]), norm(candidate.get("house") or ""))
+    for candidate in selected_candidates:
+        key = (
+            candidate["kind"],
+            norm(candidate["name"]),
+            norm(candidate.get("house") or "")
+        )
         if not any(
-            (old["kind"], norm(old["name"]), norm(old.get("house") or "")) == key
+            (
+                old["kind"],
+                norm(old["name"]),
+                norm(old.get("house") or "")
+            ) == key
             for old in candidates
         ):
             candidates.append(candidate)
