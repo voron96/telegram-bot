@@ -2172,6 +2172,38 @@ function findNearbyHouse(results, houseNumber) {
 
     showSelectedPlace(selectedPlace, resultMessage);
 
+    // Автоматичне підтвердження результату з оголошення.
+    // Якщо в запиті був номер будинку, не зберігаємо просто вулицю
+    // замість не знайденого будинку.
+    const exactOrNearbyHouseFound = (
+      resultMessage.includes('точну адресу') ||
+      resultMessage.includes('найближчий будинок') ||
+      resultMessage.includes('Показано будинок')
+    );
+
+    const safeToAutoSave = (
+      !requestedHouse ||
+      exactOrNearbyHouseFound
+    );
+
+    if (
+      shouldAutoSaveThisSearch &&
+      mode === 'vacancy' &&
+      safeToAutoSave
+    ) {
+      setStatus('Адресу знайдено. Автоматично підтверджуємо позначку...');
+      saveButton.click();
+    } else if (
+      shouldAutoSaveThisSearch &&
+      requestedHouse &&
+      !safeToAutoSave
+    ) {
+      setStatus(
+        'Точний і найближчий будинок не знайдено. ' +
+        'Позначку автоматично не ставимо, щоб не вказати неправильне місце.'
+      );
+    }
+
     resultsBox.style.display = 'none';
     resultsBox.innerHTML = '';
 
