@@ -1844,16 +1844,25 @@ async def geocode_address(request):
                 )
             )
 
-            # Резерв для джерел без поля state.
+            # Додаткова перевірка за районом/населеним пунктом.
+            # Деякі геокодери заповнюють state загальним значенням,
+            # а назву Київщини повертають лише в county або city.
             kyiv_oblast_names = (
                 "білоцерків", "бориспіл", "борисполь", "бровар",
                 "бучан", "фастів", "фастов", "обухів", "обухов",
-                "вишгород", "bila tserkva", "boryspil", "brovary",
-                "bucha", "fastiv", "obukhiv", "vyshhorod"
+                "вишгород", "бояр", "васильків", "васильков",
+                "гостомел", "ірпін", "ирпень", "вишнев",
+                "біла церква", "bila tserkva", "boryspil",
+                "brovary", "bucha", "fastiv", "obukhiv",
+                "vyshhorod", "boyarka", "vasylkiv", "hostomel",
+                "irpin", "vyshneve"
             )
-            if not state:
-                is_kyiv_oblast = is_kyiv_oblast or any(
-                    name in (city + " " + county + " " + formatted_region)
+            if not is_kyiv_city and not is_kyiv_oblast:
+                locality_fields = " ".join((
+                    city, county, formatted_region
+                ))
+                is_kyiv_oblast = any(
+                    name in locality_fields
                     for name in kyiv_oblast_names
                 )
 
