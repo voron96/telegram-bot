@@ -1117,8 +1117,7 @@ async def get_map_markers(request):
     # ================= ПОШУК АДРЕС GEOAPIFY =================
 
 
-def apply_street_name_dictionary(query):
-    """Звіряє назву вулиці зі словником і замінює лише за наявності збігу."""
+def load_street_dictionary():
     dictionary_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         "street_name_dictionary.json"
@@ -1127,41 +1126,71 @@ def apply_street_name_dictionary(query):
     try:
         with open(dictionary_path, "r", encoding="utf-8") as file:
             dictionary = json.load(file)
+        return dictionary if isinstance(dictionary, dict) else {}
     except FileNotFoundError:
-        print("STREET DICTIONARY: файл не знайдено — шукаю початкову назву")
-        return query
+        print("STREET DICTIONARY: файл не знайдено")
+        return {}
     except Exception as error:
         print("STREET DICTIONARY ERROR:", repr(error))
-        return query
+        return {}
 
-    updated_query = str(query or "")
-    aliases = dictionary.get("aliases", [])
 
-    for entry in aliases:
+def get_street_name_variants(query):
+    """Повертає початкову назву та всі відповідники зі словника."""
+    original = str(query or "").strip()
+    variants = [original]
+
+    if not original:
+        return variants
+
+    for entry in load_street_dictionary().get("aliases", []):
         old_name = str(entry.get("old_name") or "").strip()
-        new_name = str(entry.get("new_name") or "").strip()
-        if not old_name or not new_name:
+        if not old_name:
             continue
 
         pattern = r"(?<!\\w)" + re.escape(old_name) + r"(?!\\w)"
-        if re.search(pattern, updated_query, flags=re.IGNORECASE):
-            updated_query = re.sub(
+        if not re.search(pattern, original, flags=re.IGNORECASE):
+            continue
+
+        targets = entry.get("new_names") or []
+        single_target = str(entry.get("new_name") or "").strip()
+        if single_target:
+            targets = [single_target]
+
+        for target in targets:
+            target = str(target or "").strip()
+            if not target:
+                continue
+
+            updated = re.sub(
                 pattern,
-                new_name,
-                updated_query,
+                target,
+                original,
                 count=1,
                 flags=re.IGNORECASE
             )
-            print(
-                "STREET DICTIONARY MATCH:",
-                old_name,
-                "->",
-                new_name
-            )
-            return updated_query
+            if updated not in variants:
+                variants.append(updated)
 
-    print("STREET DICTIONARY: збігів немає — шукаю початкову назву:", query)
-    return query
+        if len(variants) == 2:
+            print("STREET DICTIONARY MATCH:", old_name, "->", variants[1])
+        elif len(variants) > 2:
+            print("STREET DICTIONARY AMBIGUOUS:", old_name, "->", variants[1:])
+        break
+
+    if len(variants) == 1:
+        print(
+            "STREET DICTIONARY: збігів немає — шукаю початкову назву:",
+            original
+        )
+
+    return variants
+
+
+def apply_street_name_dictionary(query):
+    """Замінює лише однозначний збіг; неоднозначні назви не вгадує."""
+    variants = get_street_name_variants(query)
+    return variants[1] if len(variants) == 2 else str(query or "")
 
 
 async def geocode_address(request):
@@ -1172,7 +1201,17 @@ async def geocode_address(request):
         query = request.query.get("text", "").strip()
 
         original_query = query
-        query = apply_street_name_dictionary(query)
+        dictionary_variants = get_street_name_variants(original_query)
+
+        # Однозначне перейменування використовуємо як основний запит.
+        # Якщо стара назва має кілька сучасних відповідників,
+        # перевіряємо всі варіанти, не вгадуючи один.
+        query = (
+            dictionary_variants[1]
+            if len(dictionary_variants) == 2
+            else original_query
+        )
+
         if query != original_query:
             print("АДРЕСА ПІСЛЯ СЛОВНИКА:", query)
 
@@ -1196,7 +1235,9 @@ async def geocode_address(request):
             value = re.sub(r"[’'`]", "", value)
             value = re.sub(r"[‐‑‒–—-]", " ", value)
             value = re.sub(
-                r"\b(київ|киев|kyiv|kiev|україна|ukraine)\b",
+                r"\\b(київська\\s+область|киевская\\s+область|"
+                r"kyiv\\s+oblast|kyiv\\s+region|"
+                r"київ|киев|kyiv|kiev|україна|ukraine)\\b",
                 " ",
                 value
             )
@@ -1275,22 +1316,73 @@ async def geocode_address(request):
         elif requested_house:
             house_variants = [requested_house]
 
-        # Формуємо окремий запит для кожного номера.
-        search_queries = []
+        # Формуємо пошукові варіанти зі словника.
+        # Для загального пошуку окремо перевіряємо Київ і область.
+        explicit_kyiv_oblast = bool(
+            re.search(
+                r"(київська|киевская)\\s+область|kyiv\\s+oblast|kyiv\\s+region",
+                original_query.lower()
+            )
+        )
+        explicit_kyiv_city = bool(
+            re.search(
+                r"\\b(київ|киев|kyiv|kiev)\\b",
+                original_query.lower()
+            )
+        ) and not explicit_kyiv_oblast
 
-        if requested_house and house_variants:
-            for number in house_variants:
-                search_queries.append(
-                    re.sub(
-                        re.escape(requested_house) + r"(?!\d)",
+        known_locality_pattern = (
+            r"\\b(бориспіль|борисполь|бровари|буча|ірпінь|ирпень|"
+            r"вишневе|васильків|васильков|обухів|обухов|вишгород|"
+            r"боярка|гостомель|коцюбинське|чабани|крюківщина|"
+            r"білогородка|гатне|хотів|макарів|калинівка|щасливе)\\b"
+        )
+        explicit_locality = bool(
+            re.search(known_locality_pattern, original_query.lower())
+        )
+
+        base_search_queries = []
+        source_variants = dictionary_variants or [query]
+
+        for source_query in source_variants:
+            if requested_house and house_variants:
+                for number in house_variants:
+                    candidate_query = re.sub(
+                        re.escape(requested_house) + r"(?!\\d)",
                         number,
-                        query,
+                        source_query,
                         count=1,
                         flags=re.IGNORECASE
                     )
+                    base_search_queries.append(candidate_query)
+            else:
+                base_search_queries.append(source_query)
+
+        search_queries = []
+        for index, candidate_query in enumerate(base_search_queries):
+            if explicit_kyiv_city or explicit_kyiv_oblast or explicit_locality:
+                scoped_queries = [candidate_query]
+            elif requested_house and index != 0:
+                scoped_queries = [candidate_query]
+            else:
+                scoped_queries = [
+                    candidate_query + ", Київ, Україна",
+                    candidate_query + ", Київська область, Україна"
+                ]
+
+            for scoped_query in scoped_queries:
+                if scoped_query not in search_queries:
+                    search_queries.append(scoped_query)
+
+        street_query_variants = []
+        for source_query in source_variants:
+            source_norm = normalize(source_query)
+            if requested_house:
+                source_norm = normalize(
+                    source_norm.replace(requested_house, " ")
                 )
-        else:
-            search_queries = [query]
+            if source_norm and source_norm not in street_query_variants:
+                street_query_variants.append(source_norm)
 
         print("АДРЕСА ДЛЯ ПОШУКУ:", query)
         print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
@@ -1564,14 +1656,18 @@ async def geocode_address(request):
                 for search_query in search_queries
             ]
 
-            # Nominatim викликаємо один раз, щоб пришвидшити пошук.
-            nominatim_task = search_nominatim(query)
+            # Nominatim перевіряє основні запити для Києва та області.
+            nominatim_queries = search_queries[:2] or [query]
+            nominatim_tasks = [
+                search_nominatim(search_query)
+                for search_query in nominatim_queries
+            ]
 
             geo_results, photon_results, nominatim_results = (
                 await asyncio.gather(
                     asyncio.gather(*geo_tasks),
                     asyncio.gather(*photon_tasks),
-                    nominatim_task
+                    asyncio.gather(*nominatim_tasks)
                 )
             )
 
@@ -1579,7 +1675,8 @@ async def geocode_address(request):
             for provider_list in geo_results:
                 results.extend(provider_list)
 
-            results.extend(nominatim_results)
+            for provider_list in nominatim_results:
+                results.extend(provider_list)
 
             for provider_list in photon_results:
                 results.extend(provider_list)
@@ -1605,13 +1702,7 @@ async def geocode_address(request):
         ranked = []
         seen = set()
 
-        # Чи вказано в самому запиті саме місто Київ.
-        explicit_kyiv = bool(
-            re.search(
-                r"\b(київ|киев|kyiv|kiev)\b",
-                query.lower()
-            )
-        )
+        # Регіон перевіряється за адміністративними полями геокодера.
 
         for item in results:
             try:
@@ -1632,32 +1723,52 @@ async def geocode_address(request):
 
             state = str(item.get("state") or "").strip().lower()
             city = str(item.get("city") or "").strip().lower()
+            county = str(item.get("county") or "").strip().lower()
+            formatted_region = str(item.get("formatted") or "").strip().lower()
 
-            # Саме місто Київ.
+            # Місто Київ: поле міста або адміністративний регіон Kyiv City.
             is_kyiv_city = bool(
-                re.search(r"\b(київ|киев|kyiv|kiev)\b", city)
-                or re.fullmatch(
-                    r"(місто\s+)?(київ|киев|kyiv|kiev)(\s+city)?",
+                re.search(r"\\b(київ|киев|kyiv|kiev)\\b", city)
+                or re.search(
+                    r"(київ|киев|kyiv|kiev)(\\s+місто|\\s+city)",
                     state
                 )
             )
 
-            # Київська область.
+            # Київська область: назва області в state або повній адресі.
             is_kyiv_oblast = bool(
                 re.search(
-                    r"(київська|киевская)\s+область|"
-                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
-                    state
+                    r"(київська|киевская)\\s+область|"
+                    r"kyiv(ska)?\\s+oblast|kyiv\\s+region",
+                    state + " " + formatted_region
                 )
             )
+
+            # Резерв для джерел без поля state.
+            kyiv_oblast_names = (
+                "білоцерків", "бориспіл", "борисполь", "бровар",
+                "бучан", "фастів", "фастов", "обухів", "обухов",
+                "вишгород", "bila tserkva", "boryspil", "brovary",
+                "bucha", "fastiv", "obukhiv", "vyshhorod"
+            )
+            if not state:
+                is_kyiv_oblast = is_kyiv_oblast or any(
+                    name in (city + " " + county + " " + formatted_region)
+                    for name in kyiv_oblast_names
+                )
 
             if not (is_kyiv_city or is_kyiv_oblast):
                 continue
 
-            # Якщо в запиті прямо вказано Київ,
-            # не дозволяємо підміняти його містом області.
-            if explicit_kyiv and not is_kyiv_city:
+            if explicit_kyiv_city and not is_kyiv_city:
                 continue
+
+            if explicit_kyiv_oblast and not is_kyiv_oblast:
+                continue
+
+            item["region"] = (
+                "Київ" if is_kyiv_city else "Київська область"
+            )
 
             name = str(item.get("name") or "")
             street = str(item.get("street") or "")
@@ -1688,19 +1799,28 @@ async def geocode_address(request):
             )
 
             if is_street_search:
-                exact_name_match = requested_words.issubset(
-                    candidate_words
-                )
+                name_match_found = False
 
-                similar_name_match = (
-                    SequenceMatcher(
-                        None,
-                        latin(street_query),
-                        latin(candidate_name)
-                    ).ratio() >= 0.78
-                )
+                for requested_street in street_query_variants or [street_query]:
+                    requested_variant_words = set(requested_street.split())
+                    exact_name_match = (
+                        bool(requested_variant_words)
+                        and requested_variant_words.issubset(candidate_words)
+                    )
 
-                if not exact_name_match and not similar_name_match:
+                    similar_name_match = (
+                        SequenceMatcher(
+                            None,
+                            latin(requested_street),
+                            latin(candidate_name)
+                        ).ratio() >= 0.78
+                    )
+
+                    if exact_name_match or similar_name_match:
+                        name_match_found = True
+                        break
+
+                if not name_match_found:
                     continue
 
             score = 0
@@ -1711,19 +1831,26 @@ async def geocode_address(request):
             if query_latin and query_latin in latin_full:
                 score += 100
 
-            if requested_words:
-                overlap = len(requested_words & candidate_words)
-                score += int(
-                    40 * overlap / len(requested_words)
-                )
+            best_overlap = 0
+            best_similarity = 0
 
-            score += int(
-                30 * SequenceMatcher(
+            for requested_street in street_query_variants or [street_query]:
+                requested_variant_words = set(requested_street.split())
+                if requested_variant_words:
+                    overlap = len(
+                        requested_variant_words & candidate_words
+                    ) / len(requested_variant_words)
+                    best_overlap = max(best_overlap, overlap)
+
+                similarity = SequenceMatcher(
                     None,
-                    query_latin,
-                    latin(full_name)
+                    latin(requested_street),
+                    latin(candidate_name)
                 ).ratio()
-            )
+                best_similarity = max(best_similarity, similarity)
+
+            score += int(40 * best_overlap)
+            score += int(30 * best_similarity)
 
             # Перевага місту Київ, якщо місто не було
             # явно вказане в запиті.
