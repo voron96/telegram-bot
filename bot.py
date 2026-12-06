@@ -1383,6 +1383,20 @@ async def geocode_address(request):
             if requested_locality_match else ""
         )
 
+        # Населений пункт — це окрема частина адреси, а не частина
+        # назви вулиці. Прибираємо його з тексту для порівняння вулиць.
+        if requested_locality_match:
+            street_source = (
+                original_query[:requested_locality_match.start()] + " " +
+                original_query[requested_locality_match.end():]
+            )
+            if house_match:
+                street_source = (
+                    street_source[:house_match.start()] + " " +
+                    street_source[house_match.end():]
+                )
+            street_query = normalize(street_source)
+
         base_search_queries = []
 
         # Початкову назву ніколи не переписуємо.
@@ -1477,6 +1491,14 @@ async def geocode_address(request):
         street_query_variants = []
         for source_query in source_variants:
             source_without_house = source_query
+            if requested_locality_match:
+                source_without_house = re.sub(
+                    re.escape(requested_locality_name),
+                    " ",
+                    source_without_house,
+                    count=1,
+                    flags=re.IGNORECASE
+                )
             if requested_house:
                 source_house_match = re.search(
                     r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
