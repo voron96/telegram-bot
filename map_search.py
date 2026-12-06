@@ -465,11 +465,10 @@ async def geocode_address(request):
                 )
             )
 
-            if not (is_kyiv_city or is_kyiv_oblast):
-                continue
-
-            # Якщо в запиті прямо вказано Київ,
-            # не дозволяємо підміняти його містом області.
+            # Координатні межі вище вже обмежують пошук
+            # територією карти (Київ та Київська область).
+            # Не відкидаємо адресу, якщо провайдер не заповнив
+            # поля city/state у відповіді.
             if explicit_kyiv and not is_kyiv_city:
                 continue
 
