@@ -1482,14 +1482,20 @@ async def geocode_address(request):
 
             if street_only_query:
                 if explicit_kyiv_city or explicit_kyiv_oblast or explicit_locality:
-                    street_only_scoped = street_only_query
-                else:
-                    street_only_scoped = (
+                    street_only_scoped_queries = [street_only_query]
+                elif auto_kyiv_only:
+                    street_only_scoped_queries = [
                         street_only_query + ", Київ, Україна"
-                    )
+                    ]
+                else:
+                    street_only_scoped_queries = [
+                        street_only_query + ", Київ, Україна",
+                        street_only_query + ", Київська область, Україна"
+                    ]
 
-                if street_only_scoped not in search_queries:
-                    search_queries.append(street_only_scoped)
+                for street_only_scoped in street_only_scoped_queries:
+                    if street_only_scoped not in search_queries:
+                        search_queries.append(street_only_scoped)
 
         street_query_variants = []
         for source_query in source_variants:
