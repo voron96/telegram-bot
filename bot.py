@@ -1181,14 +1181,49 @@ async def geocode_address(request):
             )
 
         # Шукаємо тільки вказаний номер будинку.
-        # Сусідні номери не підставляємо.
+        # Порядок пошуку номерів будинків:
+        # спочатку точний, потім найближчі сусідні.
         house_variants = []
 
-        if requested_house:
+        if requested_house and requested_house.isdigit():
+            base_house = int(requested_house)
+
+            house_variants = [
+                str(base_house),
+                str(base_house - 1),
+                str(base_house + 1),
+                str(base_house - 2),
+                str(base_house + 2),
+                str(base_house - 3),
+                str(base_house + 3),
+                str(base_house - 4),
+                str(base_house + 4)
+            ]
+
+            house_variants = [
+                number for number in house_variants
+                if int(number) > 0
+            ]
+
+        elif requested_house:
             house_variants = [requested_house]
 
-        # Формуємо пошуковий запит без заміни номера.
-        search_queries = [query]
+        # Формуємо окремий запит для кожного номера.
+        search_queries = []
+
+        if requested_house and house_variants:
+            for number in house_variants:
+                search_queries.append(
+                    re.sub(
+                        re.escape(requested_house) + r"(?!\d)",
+                        number,
+                        query,
+                        count=1,
+                        flags=re.IGNORECASE
+                    )
+                )
+        else:
+            search_queries = [query]
 
         print("АДРЕСА ДЛЯ ПОШУКУ:", query)
         print("РОЗПІЗНАНА ВУЛИЦЯ:", street_query)
@@ -1200,7 +1235,7 @@ async def geocode_address(request):
             number: index
             for index, number in enumerate(house_variants)
         }
-
+        
         is_metro_query = bool(
             re.search(r"\bметро\b", query_norm)
         )
@@ -1504,6 +1539,8 @@ async def geocode_address(request):
             except (TypeError, ValueError):
                 continue
 
+            # Залишаємо тільки територію Києва
+            # та Київської області.
             if not (
                 49.15 <= lat <= 51.85
                 and 29.15 <= lon <= 32.25
@@ -1511,6 +1548,30 @@ async def geocode_address(request):
                 continue
 
             if item.get("country_code") not in ("ua", "UA", ""):
+                continue
+
+            state = str(item.get("state") or "").strip().lower()
+            city = str(item.get("city") or "").strip().lower()
+
+            # Саме місто Київ.
+            is_kyiv_city = bool(
+                re.search(r"\b(київ|киев|kyiv|kiev)\b", city)
+                or re.fullmatch(
+                    r"(місто\s+)?(київ|киев|kyiv|kiev)(\s+city)?",
+                    state
+                )
+            )
+
+            # Київська область.
+            is_kyiv_oblast = bool(
+                re.search(
+                    r"(київська|киевская)\s+область|"
+                    r"kyiv(ska)?\s+oblast|kyiv\s+region",
+                    state
+                )
+            )
+
+            if not (is_kyiv_city or is_kyiv_oblast):
                 continue
 
             name = str(item.get("name") or "")
