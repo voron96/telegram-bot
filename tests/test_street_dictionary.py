@@ -90,6 +90,16 @@ class StreetDictionaryTests(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(result[0], "Екскаваторна 15, Київ")
 
+    def test_announcement_parser_recognizes_multiword_dictionary_street_with_house_without_prefix(self):
+        result = asyncio.run(
+            self.find_location("Авіаконструктора Петра Балабуєва 15")
+        )
+        self.assertTrue(result)
+        self.assertEqual(
+            result[0],
+            "Авіаконструктора Петра Балабуєва 15, Київ",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
