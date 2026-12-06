@@ -102,8 +102,6 @@ def inspect_map_geopackage():
 
     try:
         with sqlite3.connect(MAP_GPKG) as db:
-
-            # Кількість адресних об'єктів
             for table in ["points", "multipolygons"]:
                 count = db.execute(f"""
                     SELECT COUNT(*)
@@ -115,33 +113,8 @@ def inspect_map_geopackage():
 
                 print("MAP ADDRESS COUNT:", table, count)
 
-            # Приклади адрес у точках
-            points = db.execute("""
-                SELECT name, other_tags
-                FROM points
-                WHERE other_tags LIKE '%addr:housenumber%'
-                   OR other_tags LIKE '%addr:street%'
-                   OR other_tags LIKE '%addr:full%'
-                LIMIT 15
-            """).fetchall()
-
-            print("MAP ADDRESS POINTS:", points)
-
-            # Приклади адрес будівель
-            buildings = db.execute("""
-                SELECT name, building, other_tags
-                FROM multipolygons
-                WHERE other_tags LIKE '%addr:housenumber%'
-                   OR other_tags LIKE '%addr:street%'
-                   OR other_tags LIKE '%addr:full%'
-                LIMIT 15
-            """).fetchall()
-
-            print("MAP ADDRESS BUILDINGS:", buildings)
-
     except Exception as error:
         print("MAP GEOPACKAGE INSPECT ERROR:", repr(error))
-
 def init_map_db():
     os.makedirs("/data", exist_ok=True)
 
