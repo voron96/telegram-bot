@@ -3005,14 +3005,14 @@ async def find_location_in_announcement(text):
     lowered_text = norm(original)
     for locality in known_localities:
         if re.search(
-            r"(?<!\\w)" + re.escape(norm(locality)) + r"(?!\\w)",
+            r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)",
             lowered_text
         ):
             explicit_locality = locality
             break
 
     explicit_oblast = bool(re.search(
-        r"київська\\s+область|киевская\\s+область",
+        r"київська\s+область|киевская\s+область",
         lowered_text
     ))
 
