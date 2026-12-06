@@ -364,132 +364,122 @@ async def add_pin_button(update, context):
                     print("AUTO MAP: місце не розпізнано")
                     return
 
-                # Розпізнавач повертає список рядків; геокодер приймає один.
-                if isinstance(detected_candidates, list):
-                    detected = next(
-                        (
-                            str(candidate).strip()
-                            for candidate in detected_candidates
-                            if str(candidate).strip()
-                        ),
-                        ""
-                    )
-                else:
-                    detected = str(detected_candidates).strip()
-
-                if not detected:
-                    print("AUTO MAP: порожній пошуковий запит")
-                    return
-
-                print("AUTO MAP SEARCH:", detected)
+                if isinstance(detected_candidates, str):
+                    detected_candidates = [detected_candidates]
 
                 api_url = (
                     "https://telegram-bot-production-b3fe24ca"
                     ".up.railway.app/api/geocode"
                 )
-
                 timeout = aiohttp.ClientTimeout(total=50)
+                best_place = None
+                best_score = float("-inf")
+                best_detected = ""
 
-                async with aiohttp.ClientSession(
-                    timeout=timeout
-                ) as session:
-                    async with session.get(
-                        api_url,
-                        params={"text": detected}
-                    ) as response:
+                # Перевіряємо кожного кандидата. Адреса з номером
+                # має перевагу над вулицею, метро чи орієнтиром.
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    for detected_candidate in detected_candidates[:10]:
+                        detected = str(detected_candidate or "").strip()
+                        if not detected:
+                            continue
 
-                        if response.status != 200:
+                        print("AUTO MAP SEARCH CANDIDATE:", detected)
+
+                        detected_variants = get_street_name_variants(detected)
+                        if len(detected_variants) > 2:
                             print(
-                                "AUTO MAP GEOCODE HTTP ERROR:",
-                                response.status
+                                "AUTO MAP: неоднозначна стара назва; "
+                                "кандидат пропускаю:",
+                                detected
                             )
-                            return
+                            continue
 
-                        geocode_data = await response.json()
+                        try:
+                            async with session.get(
+                                api_url,
+                                params={"text": detected}
+                            ) as response:
+                                if response.status != 200:
+                                    print(
+                                        "AUTO MAP GEOCODE HTTP ERROR:",
+                                        response.status,
+                                        detected
+                                    )
+                                    continue
+                                geocode_data = await response.json()
+                        except Exception as error:
+                            print(
+                                "AUTO MAP GEOCODE REQUEST ERROR:",
+                                detected,
+                                repr(error)
+                            )
+                            continue
 
-                results = geocode_data.get("results", [])
+                        results = geocode_data.get("results", [])
+                        print("AUTO MAP CANDIDATE RESULTS:", detected, results[:3])
 
-                print(
-                    "AUTO MAP RANKED RESULTS:",
-                    results[:5]
-                )
-
-                if not results:
-                    print(
-                        "AUTO MAP: точного відповідного місця не знайдено"
-                    )
-                    return
-
-                # Не ставимо автоматичну мітку, якщо стара назва
-                # має кілька сучасних відповідників або збіги
-                # одночасно знайдені в Києві та області.
-                detected_variants = get_street_name_variants(detected)
-
-                if len(detected_variants) > 2:
-                    print(
-                        "AUTO MAP: неоднозначна стара назва вулиці; "
-                        "потрібне уточнення:",
-                        detected
-                    )
-                    return
-
-                if len(detected_variants) == 2:
-                    found_regions = {
-                        str(item.get("region") or "")
-                        for item in results
-                    }
-
-                    if (
-                        "Київ" in found_regions
-                        and "Київська область" in found_regions
-                    ):
-                        print(
-                            "AUTO MAP: стара назва знайдена "
-                            "і в Києві, і в області; мітку не створюю:",
-                            detected
+                        detected_house = re.search(
+                            r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
+                            detected,
+                            flags=re.IGNORECASE
                         )
-                        return
 
-                # Якщо в оголошенні є номер будинку, приймаємо
-                # тільки точну адресу, не сусідній будинок.
-                detected_house = re.search(
-                    r"(?<!\d)(\d{1,4}(?:[-/]\d{1,4})?(?:[-/]?[a-zа-яіїєґ])?)(?!\d)",
-                    detected,
-                    flags=re.IGNORECASE
-                )
-                if detected_house and results[0].get("house_match") not in ("exact", "nearby"):
+                        for place in results:
+                            if detected_house and place.get("house_match") not in ("exact", "nearby"):
+                                continue
+
+                            try:
+                                score = float(place.get("rank", 0))
+                                latitude = float(place["lat"])
+                                longitude = float(place["lon"])
+                            except (TypeError, ValueError, KeyError):
+                                continue
+
+                            if score < 50:
+                                continue
+
+                            if not (
+                                49.15 <= latitude <= 51.85
+                                and 29.15 <= longitude <= 32.25
+                            ):
+                                continue
+
+                            # Складений номер (15-А, 15/2) приймаємо
+                            # тільки за точного збігу самого номера.
+                            if detected_house:
+                                requested_number = normalize_house_number(
+                                    detected_house.group(1)
+                                )
+                                returned_number = normalize_house_number(
+                                    place.get("housenumber") or ""
+                                )
+                                if "/" in requested_number or "-" in requested_number:
+                                    if place.get("house_match") != "exact" or returned_number != requested_number:
+                                        continue
+
+                            candidate_score = score
+                            if detected_house and place.get("house_match") == "exact":
+                                candidate_score += 500
+                            elif detected_house and place.get("house_match") == "nearby":
+                                candidate_score += 250
+
+                            if candidate_score > best_score:
+                                best_score = candidate_score
+                                best_place = place
+                                best_detected = detected
+
+                if not best_place:
                     print(
-                        "AUTO MAP: не знайдено точного або сусіднього номера; "
-                        "мітку не створюю:",
-                        detected_house.group(1)
+                        "AUTO MAP: жоден кандидат не пройшов перевірку "
+                        "назви, регіону та номера будинку"
                     )
                     return
 
-                # Сервер уже відсортував результати за відповідністю.
-                place = results[0]
-
+                place = best_place
+                detected = best_detected
                 latitude = float(place["lat"])
                 longitude = float(place["lon"])
-
-                if not (
-                    49.15 <= latitude <= 51.85
-                    and 29.15 <= longitude <= 32.25
-                ):
-                    print("AUTO MAP: координати поза межами карти")
-                    return
-
-                # Не створюємо мітку з низькою відповідністю.
-                try:
-                    score = float(place.get("rank", 0))
-                except (TypeError, ValueError):
-                    score = 0
-
-                if score < 50:
-                    print(
-                        "AUTO MAP: недостатня відповідність:",
-                        score
-                    )
-                    return
 
                 label = str(
                     place.get("formatted")
@@ -1198,20 +1188,45 @@ def load_street_dictionary():
 
 
 def get_street_name_variants(query):
-    """Повертає початкову назву та всі відповідники зі словника."""
+    """Повертає початкову назву та всі сучасні відповідники зі словника."""
+    import unicodedata
+
     original = str(query or "").strip()
     variants = [original]
-
     if not original:
         return variants
+
+    def dictionary_normalize(value):
+        value = unicodedata.normalize("NFKC", str(value or "").lower())
+        value = value.replace("ё", "е")
+        value = re.sub(r"[’']", "", value)
+        value = re.sub(r"[‐‑‒–—-]", " ", value)
+        value = re.sub(
+            r"\b(вулиця|вул|улица|ул|street|str|проспект|просп|пр-т|бульвар|бул|провулок|пров|площа|пл)\b",
+            " ", value
+        )
+        value = re.sub(r"[^a-zа-яіїєґ0-9\s]", " ", value)
+        return re.sub(r"\s+", " ", value).strip()
+
+    normalized_original = dictionary_normalize(original)
 
     for entry in load_street_dictionary().get("aliases", []):
         old_name = str(entry.get("old_name") or "").strip()
         if not old_name:
             continue
 
-        pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
-        if not re.search(pattern, original, flags=re.IGNORECASE):
+        normalized_old = dictionary_normalize(old_name)
+        if not normalized_old:
+            continue
+
+        words = normalized_old.split()
+        if len(words) == 1 and len(words[0]) >= 5 and words[0].endswith(("а", "я")):
+            stem = re.escape(words[0][:-1])
+            old_pattern = r"(?<!\w)" + stem + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
+        else:
+            old_pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
+
+        if not re.search(old_pattern, normalized_original, flags=re.IGNORECASE):
             continue
 
         targets = entry.get("new_names") or []
@@ -1224,9 +1239,25 @@ def get_street_name_variants(query):
             if not target:
                 continue
 
+            # Якщо в початковому запиті вже є тип вулиці,
+            # не додаємо його вдруге з назви-замінника.
+            has_street_prefix = bool(re.match(
+                r"^\s*(вулиця|вул\.?|улица|ул\.?|street|str\.?)\s+",
+                original,
+                flags=re.IGNORECASE
+            ))
+            replacement_target = target
+            if has_street_prefix:
+                replacement_target = re.sub(
+                    r"^(вулиця|вул\.?|улица|ул\.?|street|str\.?)\s+",
+                    "",
+                    replacement_target,
+                    flags=re.IGNORECASE
+                )
+
             updated = re.sub(
-                pattern,
-                target,
+                old_pattern,
+                replacement_target,
                 original,
                 count=1,
                 flags=re.IGNORECASE
@@ -1238,21 +1269,37 @@ def get_street_name_variants(query):
             print("STREET DICTIONARY MATCH:", old_name, "->", variants[1])
         elif len(variants) > 2:
             print("STREET DICTIONARY AMBIGUOUS:", old_name, "->", variants[1:])
-        break
 
     if len(variants) == 1:
-        print(
-            "STREET DICTIONARY: збігів немає — шукаю початкову назву:",
-            original
-        )
-
+        print("STREET DICTIONARY: збігів немає — шукаю початкову назву:", original)
     return variants
-
 
 def apply_street_name_dictionary(query):
     """Замінює лише однозначний збіг; неоднозначні назви не вгадує."""
     variants = get_street_name_variants(query)
     return variants[1] if len(variants) == 2 else str(query or "")
+
+
+def normalize_house_number(value):
+    """Нормалізує запис номера будинку, не змішуючи різні корпуси."""
+    normalized = (
+        str(value or "")
+        .strip()
+        .lower()
+        .replace("‐", "-")
+        .replace("‑", "-")
+        .replace("‒", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace(" ", "")
+    )
+    # 15-А та 15А — однаковий номер; 15/2 і 15-2 лишаються різними.
+    return re.sub(
+        r"(?<=\d)-(?=[a-zа-яіїєґ]\b)",
+        "",
+        normalized,
+        flags=re.IGNORECASE
+    )
 
 
 async def geocode_address(request):
@@ -1336,17 +1383,7 @@ async def geocode_address(request):
         query_latin = latin(query)
 
         def normalize_house(value):
-            return (
-                str(value or "")
-                .strip()
-                .lower()
-                .replace("‐", "-")
-                .replace("‑", "-")
-                .replace("‒", "-")
-                .replace("–", "-")
-                .replace("—", "-")
-                .replace(" ", "")
-            )
+            return normalize_house_number(value)
 
         # Номер будинку виділяємо з початкового рядка,
         # до нормалізації, яка прибирає дефіси та дроби.
@@ -1844,16 +1881,25 @@ async def geocode_address(request):
                 )
             )
 
-            # Резерв для джерел без поля state.
+            # Додаткова перевірка за районом/населеним пунктом.
+            # Деякі геокодери заповнюють state загальним значенням,
+            # а назву Київщини повертають лише в county або city.
             kyiv_oblast_names = (
                 "білоцерків", "бориспіл", "борисполь", "бровар",
                 "бучан", "фастів", "фастов", "обухів", "обухов",
-                "вишгород", "bila tserkva", "boryspil", "brovary",
-                "bucha", "fastiv", "obukhiv", "vyshhorod"
+                "вишгород", "бояр", "васильків", "васильков",
+                "гостомел", "ірпін", "ирпень", "вишнев",
+                "біла церква", "bila tserkva", "boryspil",
+                "brovary", "bucha", "fastiv", "obukhiv",
+                "vyshhorod", "boyarka", "vasylkiv", "hostomel",
+                "irpin", "vyshneve"
             )
-            if not state:
-                is_kyiv_oblast = is_kyiv_oblast or any(
-                    name in (city + " " + county + " " + formatted_region)
+            if not is_kyiv_city and not is_kyiv_oblast:
+                locality_fields = " ".join((
+                    city, county, formatted_region
+                ))
+                is_kyiv_oblast = any(
+                    name in locality_fields
                     for name in kyiv_oblast_names
                 )
 
@@ -2592,6 +2638,11 @@ async def find_location_in_announcement(text):
         if not name:
             return
 
+        # Кожна знайдена вулиця проходить через спільний словник.
+        # Неоднозначні назви залишаються без автоматичної підміни.
+        if kind in ("street", "address"):
+            name = apply_street_name_dictionary(name)
+
         key = (kind, norm(name), norm(house or ""))
 
         if not key[1]:
@@ -2715,9 +2766,25 @@ async def find_location_in_announcement(text):
             if not old_name:
                 continue
 
-            old_pattern = (
-                r"(?<!\w)" + re.escape(norm(old_name)) + r"(?!\w)"
-            )
+            normalized_old = norm(old_name)
+            old_words = normalized_old.split()
+            if (
+                len(old_words) == 1
+                and len(old_words[0]) >= 5
+                and old_words[0].endswith(("а", "я"))
+            ):
+                old_stem = re.escape(old_words[0][:-1])
+                old_pattern = (
+                    r"(?<!\w)" + old_stem
+                    + r"(?:а|и|і|у|ю|ою|ею|єю|ої|ій)?(?!\w)"
+                )
+            else:
+                old_pattern = (
+                    r"(?<!\w)"
+                    + r"\s+".join(re.escape(word) for word in old_words)
+                    + r"(?!\w)"
+                )
+
             if not re.search(old_pattern, normalized_line):
                 continue
 
@@ -2977,12 +3044,29 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
-    # Якщо знайдено адресу з номером будинку,
-    # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
-    if address_candidates:
-        candidates = address_candidates
-    else:
-        candidates = fallback_candidates
+    # Якщо знайдено конкретну адресу з номером будинку,
+    # перевіряємо всі такі адреси. Метро та орієнтири використовуємо
+    # лише тоді, коли адреси з номером у тексті немає.
+    selected_candidates = (
+        address_candidates if address_candidates else fallback_candidates
+    )
+
+    candidates = []
+    for candidate in selected_candidates:
+        key = (
+            candidate["kind"],
+            norm(candidate["name"]),
+            norm(candidate.get("house") or "")
+        )
+        if not any(
+            (
+                old["kind"],
+                norm(old["name"]),
+                norm(old.get("house") or "")
+            ) == key
+            for old in candidates
+        ):
+            candidates.append(candidate)
 
     if not candidates:
         print("AUTO LOCATION: чітке місце не розпізнано")
@@ -2990,19 +3074,43 @@ async def find_location_in_announcement(text):
 
     queries = []
 
+    # Якщо в оголошенні явно вказано населений пункт,
+    # шукаємо адресу саме в ньому, а не примусово в Києві.
+    explicit_locality = ""
+    lowered_text = norm(original)
+    for locality in known_localities:
+        if re.search(
+            r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)",
+            lowered_text
+        ):
+            explicit_locality = locality
+            break
+
+    explicit_oblast = bool(re.search(
+        r"київська\s+область|киевская\s+область",
+        lowered_text
+    ))
+
     for candidate in candidates:
         kind = candidate["kind"]
         place = candidate["name"]
         house = candidate.get("house")
 
+        if explicit_locality:
+            scope = explicit_locality + ", Київська область"
+        elif explicit_oblast:
+            scope = "Київська область"
+        else:
+            scope = "Київ"
+
         if kind == "address":
-            query = f"{place} {house}, Київ"
+            query = f"{place} {house}, {scope}"
         elif kind == "street":
-            query = f"{place}, Київ"
+            query = f"{place}, {scope}"
         elif kind == "metro":
             query = f"метро {place}, Київ"
         elif kind == "poi":
-            query = f"{place}, Київ"
+            query = f"{place}, {scope}"
         else:
             query = f"{place}, Київська область"
 
