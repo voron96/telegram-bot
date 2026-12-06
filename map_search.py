@@ -11,6 +11,7 @@ import unicodedata
 import regex as re
 import aiohttp
 import json
+import sqlite3
 
 from difflib import SequenceMatcher
 from aiohttp import web
@@ -34,8 +35,72 @@ def load_street_name_dictionary():
     return {"aliases": []}
 
 
+def load_geopackage_street_names(database_path=None):
+    """Завантажує повний перелік актуальних назв вулиць з локальної OSM-бази."""
+    database_path = database_path or os.getenv(
+        "MAP_GPKG",
+        "/data/kyiv_addresses.gpkg"
+    )
+
+    if not os.path.isfile(database_path):
+        return []
+
+    names = set()
+
+    try:
+        # Read-only: пошук не змінює локальну базу карти.
+        uri = "file:" + os.path.abspath(database_path) + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=5) as db:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+
+            # У GeoPackage OSM дорожні об'єкти зберігаються в lines
+            # та multilinestrings. Не беремо POI, щоб не плутати їх із вулицями.
+            for table in ("lines", "multilinestrings"):
+                if table not in tables:
+                    continue
+
+                columns = {
+                    row[1]
+                    for row in db.execute(
+                        'PRAGMA table_info("' + table + '")'
+                    )
+                }
+                if "name" not in columns:
+                    continue
+
+                where = "name IS NOT NULL AND TRIM(name) <> ''"
+                if "highway" in columns:
+                    where += " AND highway IS NOT NULL AND TRIM(highway) <> ''"
+                elif "other_tags" in columns:
+                    where += (
+                        " AND other_tags LIKE '%highway%'"
+                    )
+                else:
+                    # Без ознаки highway неможливо надійно відрізнити
+                    # вулиці від річок, будівель та інших об'єктів.
+                    continue
+
+                sql = (
+                    'SELECT DISTINCT name FROM "' + table + '" WHERE ' + where
+                )
+                for row in db.execute(sql):
+                    name = str(row[0] or "").strip()
+                    if name:
+                        names.add(name)
+
+    except Exception as error:
+        print("GEOPACKAGE STREET DICTIONARY ERROR:", repr(error))
+
+    return sorted(names, key=str.casefold)
+
+
 def get_street_dictionary_names():
-    """Повертає всі старі та чинні назви для розпізнавання в оголошеннях."""
+    """Повертає псевдоніми та всі актуальні назви вулиць із GeoPackage."""
     names = []
     dictionary = load_street_name_dictionary()
 
@@ -56,8 +121,8 @@ def get_street_dictionary_names():
         if new_name:
             names.append(new_name)
 
+    names.extend(load_geopackage_street_names())
     return list(dict.fromkeys(names))
-
 
 def apply_street_name_dictionary(query):
     """
