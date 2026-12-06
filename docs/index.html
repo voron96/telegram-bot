@@ -1826,61 +1826,29 @@ function findNearbyHouse(results, houseNumber) {
         resultMessage = '✅ Знайдено точну адресу:';
 
       } else {
-        // Для складних номерів (15-А, 15/2) не підміняємо
-        // адресу будинком 15: це може вказати не на той під'їзд
-        // або корпус. Для них потрібен точний збіг.
-        
-        // Якщо точного будинку немає,
-        // окремо шукаємо сусідні номери.
-
+        // Backend уже шукав будинки в одному запиті:
+        // -1/+1, -2/+2, -3/+3, -4/+4.
+        // Не запускаємо повторні мережеві пошуки для кожного номера.
+        // Автоматичне підтвердження вакансії сусідні номери не приймає.
         if (
           !shouldAutoSaveThisSearch &&
-          !selectedPlace &&
           /^\d+$/.test(requestedHouse)
         ) {
-          const houseNumber = Number(requestedHouse);
+          selectedPlace = findNearbyHouse(
+            results,
+            requestedHouse
+          );
 
-          const nearbyNumbers = [
-            houseNumber - 1,
-            houseNumber + 1,
-            houseNumber - 2,
-            houseNumber + 2,
-            houseNumber - 3,
-            houseNumber + 3,
-            houseNumber - 4,
-            houseNumber + 4
-          ];
-
-          for (const number of nearbyNumbers) {
-            if (number <= 0) continue;
-
-            setStatus('Шукаємо будинок №' + number + '...');
-
-            // Сусідні будинки дозволені лише для ручного пошуку.
-            // Автоматичне підтвердження оголошення їх не використовує.
-            const nearbyResults = await searchAll(
-              placeName + ' ' + number
-            );
-
-            selectedPlace = findExactHouse(
-              nearbyResults,
-              String(number)
-            );
-
-            if (selectedPlace) {
-              resultMessage =
-                '⚠️ Будинок №' + requestedHouse +
-                ' не знайдено. Показано найближчий будинок №' +
-                number + ':';
-
-              break;
-            }
+          if (selectedPlace) {
+            resultMessage =
+              '⚠️ Будинок №' + requestedHouse +
+              ' не знайдено. Показано найближчий будинок №' +
+              selectedPlace.housenumber + ':';
           }
         }
 
-        // Якщо сусідніх будинків також немає,
-        // показуємо знайдену вулицю.
-
+        // Якщо сусідніх будинків немає — показуємо тільки
+        // саму вулицю в тому самому населеному пункті.
         if (!selectedPlace) {
           selectedPlace = findStreet(results);
 
