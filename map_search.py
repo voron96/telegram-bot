@@ -40,7 +40,7 @@ def apply_street_name_dictionary(query):
         if not old_name or not new_name:
             continue
 
-        pattern = r"(?<![\\w])" + re.escape(old_name) + r"(?![\\w])"
+        pattern = r"(?<!\w)" + re.escape(old_name) + r"(?!\w)"
         if re.search(pattern, updated_query, flags=re.IGNORECASE):
             updated_query = re.sub(
                 pattern,
