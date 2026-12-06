@@ -1608,7 +1608,7 @@ async def geocode_address(request):
             # Перевіряємо відповідність саме назви місця,
             # а не випадкову схожість усієї адреси.
             candidate_name = normalize(
-                name + " " + street + " " + city
+                name + " " + street
             )
 
             requested_words = set(street_query.split())
