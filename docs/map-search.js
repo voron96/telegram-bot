@@ -197,6 +197,52 @@ async function searchAddress() {
   // Бот передає сюди лише текст, розпізнаний в оголошенні.
 
 
+  // Обмежуємо час відповіді кожного пошукового сервісу.
+  // Якщо сервіс зависне, інші джерела все одно зможуть повернути результат.
+  async function fetchSearchProvider(url, provider, options) {
+    const controller = new AbortController();
+    const timeout = setTimeout(function() {
+      controller.abort();
+    }, 12000);
+
+    sendSearchLog('provider_started', { provider, timeoutMs: 12000 });
+
+    try {
+      const response = await fetch(url, {
+        ...(options || {}),
+        signal: controller.signal
+      });
+
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+
+      const data = await response.json();
+      const resultCount = Array.isArray(data)
+        ? data.length
+        : Array.isArray(data.features)
+          ? data.features.length
+          : null;
+
+      sendSearchLog('provider_completed', {
+        provider,
+        status: response.status,
+        resultCount
+      });
+
+      return data;
+    } catch (error) {
+      sendSearchLog('provider_failed', {
+        provider,
+        error: String(error && error.message || error).slice(0, 250),
+        timedOut: controller.signal.aborted
+      });
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   // --------------------------------------------------
   // 4. БАЗА БУДИНКІВ КИЄВА (міський GIS-шар)
   // --------------------------------------------------
@@ -246,11 +292,17 @@ async function searchAddress() {
       'MapServer/0/query?';
 
     try {
-      const response = await fetch(endpoint + params.toString());
-      if (!response.ok) return [];
-
-      const data = await response.json();
-      if (data.error || !Array.isArray(data.features)) return [];
+      const data = await fetchSearchProvider(
+        endpoint + params.toString(),
+        'kyiv_gis'
+      );
+      if (data.error || !Array.isArray(data.features)) {
+        sendSearchLog('provider_failed', {
+          provider: 'kyiv_gis',
+          error: data.error ? JSON.stringify(data.error).slice(0, 250) : 'Некоректна відповідь'
+        });
+        return [];
+      }
 
       return data.features.map(feature => {
         const a = feature.attributes || {};
@@ -311,16 +363,10 @@ async function searchAddress() {
         'accept-language': 'uk'
       });
 
-      const response = await fetch(
-        'https://nominatim.openstreetmap.org/search?' +
-        params.toString()
+      const data = await fetchSearchProvider(
+        'https://nominatim.openstreetmap.org/search?' + params.toString(),
+        'nominatim'
       );
-
-      if (!response.ok) {
-        return [];
-      }
-
-      const data = await response.json();
 
       return data.map(function(item) {
         const address = item.address || {};
@@ -397,16 +443,10 @@ async function searchAddress() {
         bbox: '29.15,49.15,32.25,51.85'
       });
 
-      const response = await fetch(
-        'https://photon.komoot.io/api/?' +
-        params.toString()
+      const data = await fetchSearchProvider(
+        'https://photon.komoot.io/api/?' + params.toString(),
+        'photon'
       );
-
-      if (!response.ok) {
-        return [];
-      }
-
-      const data = await response.json();
 
       return (data.features || []).map(function(feature) {
         const coordinates = feature.geometry.coordinates;
