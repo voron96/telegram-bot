@@ -239,10 +239,12 @@ async function searchAddress() {
         tokenIndex < foundAt || tokenIndex >= foundAt + localityTokens.length
       );
 
-      // Якщо користувач ввів лише назву міста, не видаляємо її
-      // як уточнення адреси — це і є об'єкт пошуку.
+      // Самотня назва населеного пункту не означає автоматично,
+      // що користувач шукає саме місто: вона може бути назвою метро
+      // або іншого об'єкта. Для міста потрібне явне "місто/село/смт".
+      // Якщо населений пункт є частиною адреси, залишаємо його
+      // як уточнення місця пошуку.
       if (remainingTokens.length === 0) {
-        explicitCity = true;
         requestedLocality = '';
       } else {
         requestedLocality = locality;
@@ -764,7 +766,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v21';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v22';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
