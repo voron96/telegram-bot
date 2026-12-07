@@ -917,7 +917,16 @@ async def map_geoapify_search(request):
                 if value:
                     params[field] = value
         else:
+            # Geoapify підтримує type=city разом із text для пошуку
+            # міст, селищ і сіл. Не відкидаємо type для вільного запиту.
             params["text"] = query
+            value = str(payload.get("type", "")).strip()
+            if value:
+                params["type"] = value
+            for field in ("city", "country"):
+                value = str(payload.get(field, "")).strip()
+                if value:
+                    params[field] = value
 
         timeout = aiohttp.ClientTimeout(total=12)
         async with aiohttp.ClientSession(timeout=timeout) as session:
