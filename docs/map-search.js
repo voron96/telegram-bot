@@ -202,7 +202,7 @@ async function searchAddress() {
   async function fetchSearchProvider(url, provider, options) {
     const controller = new AbortController();
     const fetchOptions = { ...(options || {}) };
-    const timeoutMs = Number(fetchOptions.timeoutMs) || 12000;
+    const timeoutMs = Number(fetchOptions.timeoutMs) || 3500;
     delete fetchOptions.timeoutMs;
     const timeout = setTimeout(function() {
       controller.abort();
@@ -418,7 +418,7 @@ async function searchAddress() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: searchText }),
-        timeoutMs: 12000
+        timeoutMs: 7000
       }
     );
 
@@ -615,7 +615,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v4';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v5';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -668,13 +668,15 @@ async function searchAddress() {
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
     const isMetroQuery = /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText);
+    const isMallQuery = /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|shopping\s+mall)/iu.test(originalQuery) ||
+      /respublika\s+park|ретровіл|блокбастер|лавіна|гулівер|ocean\s+plaza|караван|даринок|skymall|dream\s*town|river\s*mall|cosmo\s*multimall|art\s*mall|цум|глобус|метроград|променада\s+центр|аладдін|new\s+way/iu.test(placeName);
     let allResults = [];
 
-    if (isMetroQuery) {
+    if (isMetroQuery || isMallQuery) {
       sendSearchLog('provider_dispatch', {
         searchText,
         providers: ['geoapify'],
-        reason: 'metro_query'
+        reason: isMetroQuery ? 'metro_query' : 'mall_query'
       });
       try {
         allResults = await searchGeoapify(searchText);
@@ -1209,6 +1211,7 @@ function findExactHouse(results, houseNumber) {
     // пробуємо початковий текст.
 
     if (
+      results.length === 0 &&
       normalize(originalQuery) !== normalize(placeName) &&
       !results.some(function(item) {
         return (
@@ -1420,16 +1423,6 @@ function findExactHouse(results, houseNumber) {
         );
 
         selectedPlace = findMetroStation(metroResults);
-
-        // Якщо перший запит не допоміг,
-        // пробуємо інший варіант пошуку.
-        if (!selectedPlace) {
-          metroResults = await searchAll(
-            'метро ' + placeName + ', Київ'
-          );
-
-          selectedPlace = findMetroStation(metroResults);
-        }
 
         // Остання перевірка — початкові результати.
         if (!selectedPlace) {
