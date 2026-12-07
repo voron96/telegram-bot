@@ -879,6 +879,70 @@ async def save_map_marker(request):
         )
 
 
+# Проксі Geoapify: ключ зберігається лише у змінних Railway.
+async def map_geoapify_search(request):
+    try:
+        payload = await request.json()
+        query = str(payload.get("query", "")).strip()[:250]
+
+        if not query:
+            return web.json_response(
+                {"error": "Порожній пошуковий запит"},
+                status=400
+            )
+
+        api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
+        if not api_key:
+            return web.json_response(
+                {"error": "У Railway не задано GEOAPIFY_API_KEY"},
+                status=503
+            )
+
+        params = {
+            "text": query,
+            "format": "json",
+            "lang": "uk",
+            "filter": "countrycode:ua",
+            "bias": "proximity:30.5234,50.4501",
+            "limit": "20",
+            "apiKey": api_key
+        }
+
+        timeout = aiohttp.ClientTimeout(total=12)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                "https://api.geoapify.com/v1/geocode/search",
+                params=params
+            ) as response:
+                if response.status != 200:
+                    print(
+                        "GEOAPIFY HTTP ERROR:",
+                        response.status,
+                        flush=True
+                    )
+                    return web.json_response(
+                        {"error": "Geoapify повернув HTTP " + str(response.status)},
+                        status=502
+                    )
+
+                data = await response.json()
+
+        return web.json_response(data)
+
+    except asyncio.TimeoutError:
+        print("GEOAPIFY TIMEOUT", flush=True)
+        return web.json_response(
+            {"error": "Geoapify не відповів за 12 секунд"},
+            status=504
+        )
+    except Exception as error:
+        print("GEOAPIFY SEARCH ERROR:", repr(error), flush=True)
+        return web.json_response(
+            {"error": "Помилка пошуку Geoapify"},
+            status=502
+        )
+
+
 # Журнал пошуку карти — записи відображаються в Railway Logs.
 async def map_search_log(request):
     try:
@@ -1982,6 +2046,17 @@ async def start_map_server():
 
     app = web.Application(
         middlewares=[map_cors_middleware]
+    )
+
+    # Пошук Geoapify через сервер: API-ключ не передається у браузер.
+    app.router.add_post(
+        "/api/geoapify-search",
+        map_geoapify_search
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/geoapify-search",
+        map_options
     )
 
     # Журнал пошуку карти
