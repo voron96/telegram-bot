@@ -280,7 +280,7 @@ button:disabled {
 </div>
 
 <script src="./leaflet.js"></script>
-<script src="./map-search.js?v=20261207-34"></script>
+<script src="./map-search.js?v=20261207-35"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
 <script>
@@ -395,8 +395,10 @@ function setStatus(message) {
   statusBox.textContent = message;
 }
 
-// Автозбереження мітки вакансії через 45 секунд після успішного пошуку.
+// Автозбереження через 45 секунд від часу публікації повідомлення в Telegram.
 let vacancyAutoSaveTimer = null;
+let vacancyAutoSaveAt = null;
+let vacancyAutoSaveElapsed = false;
 let vacancySaveInProgress = false;
 
 // Єдиний журнал подій автозбереження та відповіді сервера.
@@ -424,15 +426,60 @@ function cancelVacancyAutoSave(reason) {
   if (vacancyAutoSaveTimer !== null) {
     clearTimeout(vacancyAutoSaveTimer);
     vacancyAutoSaveTimer = null;
-    logMapEvent('auto_save_cancelled', {
+    logMapEvent('auto_save_timer_cancelled', {
       reason: reason || 'unspecified'
     });
   }
 }
 
-function scheduleVacancyAutoSave() {
-  cancelVacancyAutoSave('rescheduled');
+function clearVacancySelectionForNewSearch() {
+  if (temporaryMarker) {
+    map.removeLayer(temporaryMarker);
+    temporaryMarker = null;
+  }
+  selectedPlace = null;
+}
 
+function startVacancyAutoSaveCountdown(autoSaveAt) {
+  cancelVacancyAutoSave('deadline_reinitialized');
+  vacancyAutoSaveAt = Number(autoSaveAt) * 1000;
+  vacancyAutoSaveElapsed = false;
+
+  if (!Number.isFinite(vacancyAutoSaveAt)) {
+    vacancyAutoSaveAt = Date.now() + 45000;
+  }
+
+  const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
+
+  logMapEvent('auto_save_countdown_started_from_chat', {
+    auto_save_at: vacancyAutoSaveAt,
+    remaining_ms: remainingMs
+  });
+
+  if (remainingMs === 0) {
+    vacancyAutoSaveElapsed = true;
+    logMapEvent('auto_save_chat_deadline_already_passed', {});
+    return;
+  }
+
+  vacancyAutoSaveTimer = setTimeout(function() {
+    vacancyAutoSaveTimer = null;
+    vacancyAutoSaveElapsed = true;
+
+    logMapEvent('auto_save_chat_deadline_reached', {
+      has_coordinates: Boolean(selectedPlace)
+    });
+
+    if (mode === 'vacancy' && selectedPlace) {
+      setStatus('⏳ Минуло 45 секунд від публікації оголошення. Додаємо мітку...');
+      saveSelectedPlace('automatic');
+    } else {
+      setStatus('⏳ 45 секунд від публікації минули. Очікуємо координати для автоматичного збереження.');
+    }
+  }, remainingMs);
+}
+
+function scheduleVacancyAutoSave() {
   if (mode !== 'vacancy' || !selectedPlace) {
     logMapEvent('auto_save_not_scheduled', {
       reason: 'wrong_mode_or_missing_coordinates'
@@ -440,46 +487,35 @@ function scheduleVacancyAutoSave() {
     return;
   }
 
-  const expectedLat = selectedPlace.lat;
-  const expectedLon = selectedPlace.lon;
+  if (vacancyAutoSaveElapsed ||
+      (vacancyAutoSaveAt !== null && Date.now() >= vacancyAutoSaveAt)) {
+    vacancyAutoSaveElapsed = true;
+    logMapEvent('auto_save_coordinates_found_after_chat_deadline', {
+      lat: selectedPlace.lat,
+      lon: selectedPlace.lon
+    });
+    setStatus('⏳ Час від публікації вже минув. Автоматично додаємо мітку...');
+    saveSelectedPlace('automatic');
+    return;
+  }
+
+  const remainingMs = vacancyAutoSaveAt === null
+    ? 0
+    : Math.max(0, vacancyAutoSaveAt - Date.now());
 
   setStatus(
     (selectedPlace.aliasNotice ? selectedPlace.aliasNotice + " " : "") +
-    '✅ Координати знайдено. Якщо місце правильне, мітка автоматично додасться через 45 секунд. Можна скасувати.'
+    '✅ Координати знайдено. Автозбереження відбудеться через ' +
+    Math.ceil(remainingMs / 1000) +
+    ' сек. від публікації оголошення. Можна підтвердити раніше.'
   );
 
-  logMapEvent('auto_save_scheduled', {
-    delay_ms: 45000,
-    lat: expectedLat,
-    lon: expectedLon,
+  logMapEvent('auto_save_waiting_for_chat_deadline', {
+    remaining_ms: remainingMs,
+    lat: selectedPlace.lat,
+    lon: selectedPlace.lon,
     label: selectedPlace.label
   });
-
-  vacancyAutoSaveTimer = setTimeout(function() {
-    vacancyAutoSaveTimer = null;
-    logMapEvent('auto_save_timer_fired', {
-      lat: expectedLat,
-      lon: expectedLon
-    });
-
-    if (
-      mode !== 'vacancy' ||
-      !selectedPlace ||
-      selectedPlace.lat !== expectedLat ||
-      selectedPlace.lon !== expectedLon
-    ) {
-      logMapEvent('auto_save_skipped', {
-        reason: 'mode_or_coordinates_changed',
-        currentMode: mode,
-        currentLat: selectedPlace ? selectedPlace.lat : null,
-        currentLon: selectedPlace ? selectedPlace.lon : null
-      });
-      return;
-    }
-
-    setStatus('⏳ Минуло 45 секунд. Автоматично додаємо мітку...');
-    saveSelectedPlace('automatic');
-  }, 45000);
 }
 
 function escapeHTML(value) {
@@ -511,7 +547,9 @@ function setMode(newMode) {
   mode = newMode;
 
   if (mode !== 'vacancy') {
-    cancelVacancyAutoSave();
+    cancelVacancyAutoSave('left_vacancy_mode');
+    vacancyAutoSaveAt = null;
+    vacancyAutoSaveElapsed = false;
   }
 
   if (mode === 'home') {
@@ -532,7 +570,9 @@ function setMode(newMode) {
 }
 
 function clearTemporaryMarker() {
-  cancelVacancyAutoSave();
+  cancelVacancyAutoSave('temporary_marker_cleared');
+  vacancyAutoSaveAt = null;
+  vacancyAutoSaveElapsed = false;
 
   if (temporaryMarker) {
     map.removeLayer(temporaryMarker);
@@ -1284,6 +1324,7 @@ async function initializeTelegramMode() {
     if (result.can_edit === true) {
       setMode('vacancy');
       searchPanel.style.display = 'block';
+      startVacancyAutoSaveCountdown(result.auto_save_at);
 
       if (
         typeof result.search_address === 'string' &&
