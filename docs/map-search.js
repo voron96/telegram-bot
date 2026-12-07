@@ -712,7 +712,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v11';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v12';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -810,35 +810,48 @@ async function searchAddress() {
         });
       }
     } else {
+      // Адреси та вулиці перевіряємо в обох джерелах.
+      // Непорожня відповідь Kyiv GIS ще не означає, що потрібну адресу знайдено.
       sendSearchLog('provider_dispatch', {
         searchText,
-        providers: ['kyiv_gis', 'geoapify']
+        providers: ['kyiv_gis', 'geoapify'],
+        strategy: 'parallel_merge'
       });
 
-      try {
-        allResults = await searchKyivBuildingDatabase(searchText);
-      } catch (error) {
-        sendSearchLog('kyiv_gis_failed_trying_geoapify', {
-          searchText,
-          message: String(error && error.message || error).slice(0, 250)
+      const providerResults = await Promise.allSettled([
+        searchKyivBuildingDatabase(searchText),
+        searchGeoapify(searchText)
+      ]);
+
+      let kyivGisCount = 0;
+      let geoapifyCount = 0;
+
+      if (providerResults[0].status === 'fulfilled') {
+        kyivGisCount = providerResults[0].value.length;
+        allResults.push(...providerResults[0].value);
+      } else {
+        sendSearchLog('provider_failed', {
+          provider: 'kyiv_gis',
+          message: String(providerResults[0].reason && providerResults[0].reason.message || providerResults[0].reason).slice(0, 250)
         });
       }
 
-      if (!allResults.length) {
-        sendSearchLog('provider_fallback', {
-          searchText,
-          from: 'kyiv_gis',
-          to: 'geoapify'
+      if (providerResults[1].status === 'fulfilled') {
+        geoapifyCount = providerResults[1].value.length;
+        allResults.push(...providerResults[1].value);
+      } else {
+        sendSearchLog('provider_failed', {
+          provider: 'geoapify',
+          message: String(providerResults[1].reason && providerResults[1].reason.message || providerResults[1].reason).slice(0, 250)
         });
-        try {
-          allResults = await searchGeoapify(searchText);
-        } catch (error) {
-          sendSearchLog('geoapify_fallback_failed', {
-            searchText,
-            message: String(error && error.message || error).slice(0, 250)
-          });
-        }
       }
+
+      sendSearchLog('provider_merge_summary', {
+        kyivGisCount,
+        geoapifyCount,
+        mergedCount: allResults.length,
+        strategy: 'parallel_merge'
+      });
     }
 
     const uniqueResults = [];
