@@ -195,39 +195,25 @@ async function searchAddress() {
   // Населений пункт може бути до або після адреси.
   // Без нього адресний пошук обмежується Києвом.
   const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина'];
-  // Населений пункт визначаємо лише як окремі слова.
-  // Наприклад, "Бориспільська" — це назва станції метро,
-  // а не згадка міста "Бориспіль".
-  const normalizedQueryTokens = normalize(query).split(' ').filter(Boolean);
-  const requestedLocality = localityNames.find(name => {
-    const localityTokens = normalize(name).split(' ').filter(Boolean);
-    if (!localityTokens.length || localityTokens.length > normalizedQueryTokens.length) {
-      return false;
+  // Населений пункт — лише окреме слово, не частина назви станції.
+  const queryTokens = query.split(/\\s+/).filter(Boolean);
+  const normalizedTokens = queryTokens.map(token => normalize(token).replace(/^[,]+|[,]+$/g, ''));
+  let requestedLocality = '';
+  for (const locality of localityNames) {
+    const localityTokens = normalize(locality).split(' ');
+    let foundAt = -1;
+    for (let index = 0; index <= normalizedTokens.length - localityTokens.length; index++) {
+      if (localityTokens.every((token, offset) => normalizedTokens[index + offset] === token)) {
+        foundAt = index;
+        break;
+      }
     }
-    return normalizedQueryTokens.some((_, index) =>
-      localityTokens.every((token, offset) =>
-        normalizedQueryTokens[index + offset] === token
-      )
-    );
-  }) || '';
-  if (requestedLocality) {
-    const escapedLocality = requestedLocality
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\  const localityNames = ['Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Петропавлівська Борщагівка','Софіївська Борщагівка','Чабани','Гатне','Крюківщина'];
-  const requestedLocality = localityNames.find(name => normalize(query).includes(normalize(name))) || '';
-  if (requestedLocality) {
-    const localityIndex = query.toLocaleLowerCase('uk-UA').indexOf(requestedLocality.toLocaleLowerCase('uk-UA'));
-    if (localityIndex >= 0) {
-      query = query.slice(0, localityIndex) + ' ' +
-        query.slice(localityIndex + requestedLocality.length);
+    if (foundAt >= 0) {
+      requestedLocality = locality;
+      queryTokens.splice(foundAt, localityTokens.length);
+      query = queryTokens.join(' ').replace(/\\s+/g, ' ').replace(/^[,\\s]+|[,\\s]+$/g, '');
+      break;
     }
-    query = query.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
-  }')
-      .replace(/\\s+/g, '\\s+');
-    query = query.replace(
-      new RegExp('(^|[^\\p{L}\\p{N}])' + escapedLocality + '(?=$|[^\\p{L}\\p{N}])', 'iu'),
-      '$1'
-    );
-    query = query.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
   }
 
   // Визначаємо, чи введено номер будинку.
