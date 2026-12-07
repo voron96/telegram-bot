@@ -1075,20 +1075,20 @@ def dictionary_street_midpoint(lines):
 def find_dictionary_street(db, query):
     import difflib
     query_variants = dictionary_name_variants(query)
-    # Перевіряємо і таблицю псевдонімів, і канонічні назви вулиць.
-    # Це захищає від ситуації, коли назва є в streets, але її немає
-    # серед окремо збережених alias-записів.
+    # Перевіряємо псевдоніми та канонічні назви.
     rows = db.execute("""
         SELECT street_id, alias FROM street_aliases
         UNION ALL
         SELECT id AS street_id, name AS alias FROM streets
     """).fetchall()
-    exact_ids, scored = set(), {}
+    exact_matches, scored = {}, {}
     best_alias_by_street = {}
     for row in rows:
-        alias_variants = dictionary_name_variants(row["alias"])
+        street_id = int(row["street_id"])
+        alias = str(row["alias"] or "")
+        alias_variants = dictionary_name_variants(alias)
         if query_variants.intersection(alias_variants):
-            exact_ids.add(int(row["street_id"]))
+            exact_matches.setdefault(street_id, alias)
             continue
         score = max(
             (
@@ -1097,18 +1097,16 @@ def find_dictionary_street(db, query):
             ),
             default=0.0
         )
-        street_id = int(row["street_id"])
         if score > scored.get(street_id, 0):
             scored[street_id] = score
-            best_alias_by_street[street_id] = str(row["alias"])
-    if len(exact_ids) == 1:
-        return next(iter(exact_ids)), "exact"
-    if len(exact_ids) > 1:
-        return None, "ambiguous"
+            best_alias_by_street[street_id] = alias
+    if len(exact_matches) == 1:
+        street_id, matched_alias = next(iter(exact_matches.items()))
+        return street_id, "exact", matched_alias
+    if len(exact_matches) > 1:
+        return None, "ambiguous", ""
     ranked = sorted(scored.items(), key=lambda item: item[1], reverse=True)
     if not ranked or ranked[0][1] < 0.84:
-        # Показуємо кілька найближчих назв у Railway Logs для діагностики,
-        # але не приймаємо слабкий збіг і не ставимо неправильну мітку.
         print("KYIV DICTIONARY CLOSE STREETS:", [
             {
                 "street_id": street_id,
@@ -1117,7 +1115,7 @@ def find_dictionary_street(db, query):
             }
             for street_id, score in ranked[:5]
         ], flush=True)
-        return None, "not_found"
+        return None, "not_found", ""
     if len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 0.045:
         print("KYIV DICTIONARY AMBIGUOUS STREETS:", [
             {
@@ -1127,9 +1125,8 @@ def find_dictionary_street(db, query):
             }
             for street_id, score in ranked[:5]
         ], flush=True)
-        return None, "ambiguous"
-    return ranked[0][0], "fuzzy"
-
+        return None, "ambiguous", ""
+    return ranked[0][0], "fuzzy", best_alias_by_street.get(ranked[0][0], "")
 
 async def map_kyiv_dictionary_search(request):
     try:
@@ -1146,7 +1143,7 @@ async def map_kyiv_dictionary_search(request):
 
         with sqlite3.connect(MAP_DICTIONARY_DB) as connection:
             connection.row_factory = sqlite3.Row
-            street_id, match_type = find_dictionary_street(connection, street_query)
+            street_id, match_type, matched_alias = find_dictionary_street(connection, street_query)
             if not street_id:
                 print("KYIV DICTIONARY STREET NOT RESOLVED:", street_query, match_type, flush=True)
                 return web.json_response({
@@ -1264,6 +1261,16 @@ async def map_kyiv_dictionary_search(request):
             "result": {
                 "lat": latitude, "lon": longitude,
                 "name": street["name"], "street": street["name"],
+                "matchedAlias": matched_alias,
+                "renamedFrom": (
+                    matched_alias
+                    if match_type == "exact"
+                    and not (
+                        dictionary_name_variants(matched_alias)
+                        & dictionary_name_variants(street["name"])
+                    )
+                    else ""
+                ),
                 "housenumber": house_query, "label": label,
                 "source": "kyiv_dictionary",
                 "resultType": "dictionary_address" if house_query else "dictionary_street",
