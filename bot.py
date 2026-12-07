@@ -1729,7 +1729,7 @@ async def find_location_in_announcement(text):
                 # Виняток — типові назви вулиць на -ська/-цька тощо.
                 before_name = prepared[max(0, match.start() - 24):match.start()]
                 has_street_prefix = bool(re.search(
-                    r"(?:^|\\W)" + street_prefix + r"\\s*$",
+                    r"(?:^|\W)" + street_prefix + r"\s*$",
                     before_name,
                     re.IGNORECASE
                 ))
@@ -1744,14 +1744,14 @@ async def find_location_in_announcement(text):
                 # Діапазони, вік, вагу, кількість і тривалість
                 # не можна трактувати як номер будинку.
                 tail_after_number = prepared[match.end(2):]
-                if re.match(r"\\s*\\+", tail_after_number):
+                if re.match(r"\s*\+", tail_after_number):
                     continue
-                if re.match(r"\\s*[-–—]\\s*\\d", tail_after_number):
+                if re.match(r"\s*[-–—]\s*\d", tail_after_number):
                     continue
                 if re.match(
-                    r"\\s*(?:кг|гк|грн|годин\\w*|час\\w*|"
-                    r"людин\\w*|осіб|чол\\w*|человек\\w*|"
-                    r"ящик\\w*|мішк\\w*|кілограм\\w*)\\b",
+                    r"\s*(?:кг|гк|грн|годин\w*|час\w*|"
+                    r"людин\w*|осіб|чол\w*|человек\w*|"
+                    r"ящик\w*|мішк\w*|кілограм\w*)\b",
                     tail_after_number,
                     re.IGNORECASE
                 ):
