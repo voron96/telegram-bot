@@ -25,6 +25,7 @@ import json
 import secrets
 import hmac
 import hashlib
+import math
 from urllib.parse import parse_qsl
 from aiohttp import web
 from datetime import datetime, timedelta
@@ -2506,7 +2507,8 @@ async def start_map_server():
     download_map_geopackage()
 
     app = web.Application(
-        middlewares=[map_cors_middleware]
+        middlewares=[map_cors_middleware],
+        client_max_size=40 * 1024 * 1024
     )
 
     # Пошук Geoapify через сервер: API-ключ не передається у браузер.
