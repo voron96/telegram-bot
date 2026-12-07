@@ -727,7 +727,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v17';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v18';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -823,9 +823,7 @@ async function searchAddress() {
         } else if (isSettlementRequest) {
           // Geoapify type=city повертає міста, селища та села,
           // а не однойменні станції метро чи випадкові об'єкти.
-          allResults = await searchGeoapify(placeName, {
-            name: placeName,
-            country: 'Ukraine',
+          allResults = await searchGeoapify(placeName + ', Україна', {
             type: 'city'
           });
           sendSearchLog('settlement_provider_results', {
