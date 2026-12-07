@@ -253,94 +253,144 @@ async function searchAddress() {
   // не видаючи відсутній запис за знайдену адресу.
   async function searchKyivBuildingDatabase(searchText) {
     const withoutCity = String(searchText || '')
-      .replace(/,?\s*Київ\s*$/iu, '')
+      .replace(/,?\\s*Київ\\s*$/iu, '')
       .trim();
 
     const match = withoutCity.match(
-      /(?:^|\s)(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)(?:\s*к\.?\s*\d+)?$/iu
+      /(?:^|\\s)(\\d+[а-яa-z]?(?:[-/]\\d+[а-яa-z]?)?)(?:\\s*к\\.?\\s*\\d+)?$/iu
     );
+    const house = match ? match[1].toLocaleLowerCase('uk-UA') : '';
+    const street = match
+      ? withoutCity.slice(0, match.index).trim()
+      : withoutCity;
 
-    if (!match) return [];
-
-    const house = match[1].toLocaleLowerCase('uk-UA');
-    const street = withoutCity.slice(0, match.index).trim();
     if (!street) return [];
 
     const escapeSql = value => String(value).replace(/'/g, "''");
     const streetSql = escapeSql(street);
-    const houseSql = escapeSql(match[1]);
+    const results = [];
 
-    // Layer 0 — точковий шар «Повна адреса (геокодер)».
-    // ukrnamef — повна українська назва вулиці,
-    // addrnumb1 — номер первинного об'єкта адресації.
-    const where =
-      "ukrnamef = '" + streetSql + "' AND " +
-      "addrnumb1 = '" + houseSql + "'";
+    // GIS шар 1: офіційний реєстр вулиць Києва.
+    // Шукаємо за повною українською назвою та описом розташування.
+    const streetWhere =
+      "ukrnamef LIKE '%" + streetSql + "%' OR " +
+      "opysrozt LIKE '%" + streetSql + "%'";
 
-    const params = new URLSearchParams({
-      where,
-      outFields: 'ukrnamef,addrnumb1,full_addr,full_addr_short,district1,addrcond,buildcode,addrcode',
+    const streetParams = new URLSearchParams({
+      where: streetWhere,
+      outFields: 'objectid,ukrnamef,codetype,districts,opysrozt,type_name',
       returnGeometry: 'true',
       outSR: '4326',
-      resultRecordCount: '20',
+      resultRecordCount: '50',
       f: 'json'
     });
 
-    const endpoint =
-      'https://gisserver-stage.kyivcity.gov.ua/mayno/rest/services/' +
-      'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/' +
-      'MapServer/0/query?';
-
-    try {
-      const data = await fetchSearchProvider(
-        endpoint + params.toString(),
-        'kyiv_gis'
-      );
-      if (data.error || !Array.isArray(data.features)) {
-        sendSearchLog('provider_failed', {
-          provider: 'kyiv_gis',
-          error: data.error ? JSON.stringify(data.error).slice(0, 250) : 'Некоректна відповідь'
-        });
-        return [];
-      }
-
+    // GIS шар 0: точні адресні точки, лише коли вказаний номер будинку.
+    const addressPromise = (async function() {
+      if (!house) return [];
+      const houseSql = escapeSql(match[1]);
+      const where =
+        "ukrnamef = '" + streetSql + "' AND " +
+        "addrnumb1 = '" + houseSql + "'";
+      const params = new URLSearchParams({
+        where,
+        outFields: 'ukrnamef,addrnumb1,full_addr,full_addr_short,district1,addrcond,buildcode,addrcode',
+        returnGeometry: 'true',
+        outSR: '4326',
+        resultRecordCount: '20',
+        f: 'json'
+      });
+      const endpoint =
+        'https://gisserver-stage.kyivcity.gov.ua/mayno/rest/services/' +
+        'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/MapServer/0/query?';
+      const data = await fetchSearchProvider(endpoint + params.toString(), 'kyiv_gis_addresses');
+      if (data.error || !Array.isArray(data.features)) return [];
       return data.features.map(feature => {
         const a = feature.attributes || {};
         const returnedStreet = String(a.ukrnamef || '').trim();
-        const returnedHouse = String(a.addrnumb1 || '')
-          .toLocaleLowerCase('uk-UA')
-          .trim();
-
-        // Жодного приблизного збігу: тільки точна вулиця й номер.
-        if (
-          normalize(returnedStreet) !== normalize(street) ||
-          returnedHouse !== house
-        ) {
-          return null;
-        }
-
+        const returnedHouse = String(a.addrnumb1 || '').toLocaleLowerCase('uk-UA').trim();
+        if (normalize(returnedStreet) !== normalize(street) || returnedHouse !== house) return null;
         const point = feature.geometry;
         if (!point || point.x == null || point.y == null) return null;
-
         const lon = Number(point.x);
         const lat = Number(point.y);
         if (!validCoordinates(lat, lon)) return null;
-
         return {
-          lat,
-          lon,
+          lat, lon,
           label: String(a.full_addr || a.full_addr_short || [returnedStreet, returnedHouse, 'Київ'].join(', ')),
           name: returnedStreet,
           street: returnedStreet,
           housenumber: returnedHouse,
           city: 'Київ',
           suburb: a.district1 || '',
+          resultType: 'address',
           source: 'kyiv-gis-exact-address-point'
         };
       }).filter(Boolean);
+    })();
+
+    const streetPromise = (async function() {
+      const endpoint =
+        'https://gisserver-stage.kyivcity.gov.ua/mayno/rest/services/' +
+        'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/MapServer/1/query?';
+      const data = await fetchSearchProvider(endpoint + streetParams.toString(), 'kyiv_gis_streets');
+      if (data.error || !Array.isArray(data.features)) return [];
+
+      return data.features.map(feature => {
+        const a = feature.attributes || {};
+        const returnedStreet = String(a.ukrnamef || '').trim();
+        const description = String(a.opysrozt || '').trim();
+        if (!returnedStreet) return null;
+
+        const geometry = feature.geometry || {};
+        const paths = Array.isArray(geometry.paths) ? geometry.paths : [];
+        let points = [];
+        for (const path of paths) {
+          if (Array.isArray(path)) points = points.concat(path);
+        }
+        if (!points.length) return null;
+
+        // Беремо середню координату лінії вулиці для показу на карті.
+        const middle = points[Math.floor(points.length / 2)];
+        if (!middle || middle.length < 2) return null;
+        const lon = Number(middle[0]);
+        const lat = Number(middle[1]);
+        if (!validCoordinates(lat, lon)) return null;
+
+        return {
+          lat, lon,
+          label: [returnedStreet, description, a.districts, 'Київ'].filter(Boolean).join(', '),
+          name: returnedStreet,
+          street: returnedStreet,
+          city: 'Київ',
+          suburb: a.districts || '',
+          resultType: 'street',
+          objectClass: 'highway',
+          addressType: 'road',
+          source: 'kyiv-gis-street-registry'
+        };
+      }).filter(Boolean);
+    })();
+
+    try {
+      const [addressResults, streetResults] = await Promise.all([
+        addressPromise,
+        streetPromise
+      ]);
+      results.push(...addressResults, ...streetResults);
+      sendSearchLog('kyiv_gis_results', {
+        addressCount: addressResults.length,
+        streetCount: streetResults.length,
+        queryStreet: street
+      });
+      return results;
     } catch (error) {
-      console.warn('Kyiv exact address GIS search error:', error);
-      return [];
+      console.warn('Kyiv GIS search error:', error);
+      sendSearchLog('provider_failed', {
+        provider: 'kyiv_gis',
+        error: String(error && error.message || error).slice(0, 250)
+      });
+      return results;
     }
   }
 
@@ -504,7 +554,7 @@ async function searchAddress() {
   // Кеш результатів пошуку карти.
   // Зберігаємо перевірені відповіді на пристрої до 30 днів,
   // щоб повторні пошуки працювали без нового завантаження.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v1';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v2';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
@@ -548,14 +598,13 @@ async function searchAddress() {
     // карта звертається до зовнішніх пошукових сервісів.
     sendSearchLog('provider_dispatch', {
       searchText,
-      providers: ['kyiv_gis', 'nominatim', 'photon']
+      providers: ['kyiv_gis']
     });
     let responses;
     try {
+      // Тимчасово тестуємо лише Kyiv GIS. Geoapify підключимо другим джерелом.
       responses = await Promise.all([
-        searchKyivBuildingDatabase(searchText),
-        searchNominatim(searchText),
-        searchPhoton(searchText)
+        searchKyivBuildingDatabase(searchText)
       ]);
     } catch (error) {
       sendSearchLog('search_all_error', {
@@ -564,12 +613,10 @@ async function searchAddress() {
       });
       throw error;
     }
-    const allResults = responses[0].concat(responses[1], responses[2]);
+    const allResults = responses[0];
     sendSearchLog('provider_results', {
       searchText,
       kyivGis: responses[0].length,
-      nominatim: responses[1].length,
-      photon: responses[2].length,
       total: allResults.length
     });
     const uniqueResults = [];
