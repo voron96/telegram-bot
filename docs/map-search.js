@@ -220,7 +220,7 @@ async function searchAddress() {
 
   // Населений пункт може бути до або після адреси.
   // Без нього адресний пошук обмежується Києвом.
-  const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Київ','Киев','Kyiv','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина','Славутич'];
+  const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Київ','Киев','Kyiv','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина'];
   // Населений пункт — лише окреме слово, не частина назви станції.
   const queryTokens = query.split(/\s+/).filter(Boolean);
   const normalizedTokens = queryTokens.map(token => normalize(token).replace(/^[,]+|[,]+$/g, ''));
@@ -239,12 +239,11 @@ async function searchAddress() {
         tokenIndex < foundAt || tokenIndex >= foundAt + localityTokens.length
       );
 
-      // Самотня назва населеного пункту не означає автоматично,
-      // що користувач шукає саме місто: вона може бути назвою метро
-      // або іншого об'єкта. Для міста потрібне явне "місто/село/смт".
-      // Якщо населений пункт є частиною адреси, залишаємо його
-      // як уточнення місця пошуку.
+      // Самотню назву населеного пункту шукаємо як місто.
+      // Назви станцій метро виключені з localityNames, тому метро
+      // зберігає пріоритет для самостійного запиту.
       if (remainingTokens.length === 0) {
+        explicitCity = true;
         requestedLocality = '';
       } else {
         requestedLocality = locality;
@@ -817,7 +816,7 @@ async function searchAddress() {
     // Станції метро та об'єкти не шукаємо у вуличному шарі GIS.
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
-    const isMetroQuery = isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
+    const isMetroQuery = !explicitCity && isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
     const isMallRequest = !explicitHousingComplex && (
       Boolean(requestedMall) || isMallSearchText(searchText) || isMallQuery
     );
