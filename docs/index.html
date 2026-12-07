@@ -442,12 +442,18 @@ function clearVacancySelectionForNewSearch() {
 
 function startVacancyAutoSaveCountdown(autoSaveAt) {
   cancelVacancyAutoSave('deadline_reinitialized');
-  vacancyAutoSaveAt = Number(autoSaveAt) * 1000;
-  vacancyAutoSaveElapsed = false;
 
-  if (!Number.isFinite(vacancyAutoSaveAt)) {
-    vacancyAutoSaveAt = Date.now() + 45000;
+  const deadline = Number(autoSaveAt);
+  if (!Number.isFinite(deadline) || deadline <= 0) {
+    vacancyAutoSaveAt = null;
+    vacancyAutoSaveElapsed = false;
+    logMapEvent('auto_save_invalid_chat_deadline', { value: autoSaveAt });
+    setStatus('Не отримано точний час публікації. Автозбереження не запускатиметься.');
+    return;
   }
+
+  vacancyAutoSaveAt = deadline * 1000;
+  vacancyAutoSaveElapsed = false;
 
   const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
 
@@ -459,62 +465,14 @@ function startVacancyAutoSaveCountdown(autoSaveAt) {
   if (remainingMs === 0) {
     vacancyAutoSaveElapsed = true;
     logMapEvent('auto_save_chat_deadline_already_passed', {});
-    return;
-  }
-
-  vacancyAutoSaveTimer = setTimeout(function() {
-    vacancyAutoSaveTimer = null;
-    vacancyAutoSaveElapsed = true;
-
-    logMapEvent('auto_save_chat_deadline_reached', {
-      has_coordinates: Boolean(selectedPlace)
-    });
-
     if (mode === 'vacancy' && selectedPlace) {
-      setStatus('⏳ Минуло 45 секунд від публікації оголошення. Додаємо мітку...');
       saveSelectedPlace('automatic');
-    } else {
-      setStatus('⏳ 45 секунд від публікації минули. Очікуємо координати для автоматичного збереження.');
     }
-  }, remainingMs);
-}
-
-function scheduleVacancyAutoSave() {
-  if (mode !== 'vacancy' || !selectedPlace) {
-    logMapEvent('auto_save_not_scheduled', {
-      reason: 'wrong_mode_or_missing_coordinates'
-    });
     return;
   }
 
-  // Якщо дедлайн уже минув, зберігаємо знайдені координати одразу.
-  if (vacancyAutoSaveElapsed ||
-      (vacancyAutoSaveAt !== null && Date.now() >= vacancyAutoSaveAt)) {
-    vacancyAutoSaveElapsed = true;
-    logMapEvent('auto_save_coordinates_found_after_chat_deadline', {
-      lat: selectedPlace.lat,
-      lon: selectedPlace.lon
-    });
-    setStatus('⏳ Минуло 45 секунд від публікації. Автоматично зберігаємо мітку...');
-    saveSelectedPlace('automatic');
-    return;
-  }
-
-  // Повторно озброюємо таймер після знаходження координат.
-  // Це гарантує автозбереження, навіть якщо початковий таймер
-  // спрацював раніше, поки пошук ще не повернув координати.
-  if (vacancyAutoSaveAt === null) {
-    logMapEvent('auto_save_missing_chat_deadline', {
-      lat: selectedPlace.lat,
-      lon: selectedPlace.lon
-    });
-    setStatus('Не отримано час публікації оголошення. Автозбереження не запускатиметься, щоб не поставити мітку завчасно.');
-    return;
-  }
-
-  cancelVacancyAutoSave('rearm_after_coordinates_found');
-  const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
-
+  // Один таймер від абсолютного часу публікації.
+  // Пошук координат не перезапускає і не пересуває цей дедлайн.
   vacancyAutoSaveTimer = setTimeout(function() {
     vacancyAutoSaveTimer = null;
     vacancyAutoSaveElapsed = true;
@@ -529,18 +487,55 @@ function scheduleVacancyAutoSave() {
       setStatus('⏳ Минуло 45 секунд від публікації. Автоматично зберігаємо мітку...');
       saveSelectedPlace('automatic');
     } else {
-      setStatus('⏳ 45 секунд від публікації минули. Очікуємо координати для автоматичного збереження.');
+      setStatus('⏳ 45 секунд минули. Очікуємо координати — щойно вони з’являться, карта збереже мітку автоматично.');
     }
   }, remainingMs);
+}
 
+function scheduleVacancyAutoSave() {
+  if (mode !== 'vacancy' || !selectedPlace) {
+    logMapEvent('auto_save_not_scheduled', {
+      reason: 'wrong_mode_or_missing_coordinates'
+    });
+    return;
+  }
+
+  if (vacancySaveInProgress) {
+    return;
+  }
+
+  if (vacancyAutoSaveAt === null) {
+    logMapEvent('auto_save_missing_chat_deadline', {});
+    setStatus('Не отримано час публікації оголошення. Автозбереження не запускатиметься.');
+    return;
+  }
+
+  const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
+
+  // Якщо 45 секунд уже минули, щойно знайдені або пересунуті
+  // координати зберігаються негайно.
+  if (vacancyAutoSaveElapsed || remainingMs === 0) {
+    vacancyAutoSaveElapsed = true;
+    logMapEvent('auto_save_coordinates_ready_after_chat_deadline', {
+      lat: selectedPlace.lat,
+      lon: selectedPlace.lon,
+      label: selectedPlace.label
+    });
+    setStatus('⏳ 45 секунд минули. Автоматично зберігаємо мітку...');
+    saveSelectedPlace('automatic');
+    return;
+  }
+
+  // ВАЖЛИВО: не скасовуємо і не запускаємо таймер повторно.
+  // Він уже відраховує час від публікації повідомлення в чаті.
   setStatus(
     (selectedPlace.aliasNotice ? selectedPlace.aliasNotice + " " : "") +
-    '✅ Координати знайдено. Автозбереження відбудеться через ' +
+    '✅ Координати знайдено. Мітка автоматично збережеться через ' +
     Math.ceil(remainingMs / 1000) +
-    ' сек. від публікації оголошення. Можна зберегти раніше.'
+    ' сек. від публікації. Її можна пересунути.'
   );
 
-  logMapEvent('auto_save_waiting_for_chat_deadline', {
+  logMapEvent('auto_save_waiting_for_original_chat_deadline', {
     remaining_ms: remainingMs,
     lat: selectedPlace.lat,
     lon: selectedPlace.lon,
@@ -796,8 +791,22 @@ function choosePlace(lat, lon, label) {
     });
 
     temporaryMarker = L.marker([lat, lon], {
-      icon: markerIcon
+      icon: markerIcon,
+      draggable: mode === 'vacancy'
     }).addTo(map);
+
+    if (mode === 'vacancy') {
+      temporaryMarker.on('dragend', function(event) {
+        const position = event.target.getLatLng();
+        selectedPlace.lat = position.lat;
+        selectedPlace.lon = position.lng;
+        logMapEvent('vacancy_marker_dragged', {
+          lat: position.lat,
+          lon: position.lng
+        });
+        scheduleVacancyAutoSave();
+      });
+    }
 
     const markerElement = temporaryMarker.getElement();
 
