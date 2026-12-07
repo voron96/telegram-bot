@@ -122,10 +122,11 @@ async function searchAddress() {
   mapSearchInProgress = true;
   sendSearchLog('search_module_build', { build: MAP_SEARCH_BUILD });
 
-  // Новий повноцінний пошук скасовує попередній таймер,
-  // щоб стара адреса не збереглася.
-  if (typeof cancelVacancyAutoSave === 'function') {
-    cancelVacancyAutoSave();
+  // При новому пошуку прибираємо старі координати,
+  // але НЕ змінюємо дедлайн, який рахується від публікації в чаті.
+  if (mode === 'vacancy' &&
+      typeof clearVacancySelectionForNewSearch === 'function') {
+    clearVacancySelectionForNewSearch();
   }
 
   searchButton.disabled = true;
