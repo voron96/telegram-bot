@@ -714,7 +714,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v13';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v14';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -784,20 +784,24 @@ async function searchAddress() {
         if (isMetroQuery) {
           // Для метро використовуємо структурований пошук за назвою об'єкта.
           // Вільний текст "станція метро X" часто повертає інші станції.
-          const stationName = String(searchText)
-            .replace(/^(станція метро|станция метро|метро)\\s*/i, '')
-            .replace(/,\\s*київ\\s*$/i, '')
-            .trim();
-          allResults = await searchGeoapify(searchText, {
+          // placeName уже очищено від службових слів "станція метро"
+          // та міста. Не вирізаємо назву регулярним виразом із searchText:
+          // подвійне екранування раніше залишало в name увесь запит.
+          const stationName = String(placeName || '').trim();
+          const structuredResults = await searchGeoapify(searchText, {
             name: stationName,
             city: 'Kyiv',
             country: 'Ukraine',
             type: 'amenity'
           });
-          // Якщо структурний пошук тимчасово не дав відповіді,
-          // залишаємо резервний вільний запит.
-          if (!allResults.length) {
-            allResults = await searchGeoapify(searchText);
+          allResults.push(...structuredResults);
+
+          // Geoapify іноді повертає непорожній список чужих станцій.
+          // Тому резервний текстовий запит запускаємо, якщо серед
+          // структурованих результатів НЕ знайдено саме потрібну станцію.
+          if (!findMetroStation(allResults)) {
+            const textResults = await searchGeoapify(searchText);
+            allResults.push(...textResults);
           }
         } else if (requestedMall === 'Respublika Park') {
           // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
