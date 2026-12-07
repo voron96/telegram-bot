@@ -1001,6 +1001,68 @@ def dictionary_name_variants(value):
     return {item for item in variants if item}
 
 
+# Кеш спільний для пошуку карти та розпізнавання адрес у боті.
+# Після os.replace() під час завантаження нової БД сигнатура файлу зміниться,
+# тому наступний запит автоматично перебудує кеш.
+_KYIV_DICTIONARY_CACHE = None
+_KYIV_DICTIONARY_CACHE_SIGNATURE = None
+
+
+def get_kyiv_dictionary_cache(db=None):
+    global _KYIV_DICTIONARY_CACHE, _KYIV_DICTIONARY_CACHE_SIGNATURE
+
+    stat = os.stat(MAP_DICTIONARY_DB)
+    signature = (stat.st_mtime_ns, stat.st_size)
+    if (
+        _KYIV_DICTIONARY_CACHE is not None
+        and _KYIV_DICTIONARY_CACHE_SIGNATURE == signature
+    ):
+        return _KYIV_DICTIONARY_CACHE
+
+    def read_rows(connection):
+        return connection.execute("""
+            SELECT street_id, alias FROM street_aliases
+            UNION ALL
+            SELECT id AS street_id, name AS alias FROM streets
+        """).fetchall()
+
+    if db is not None:
+        rows = read_rows(db)
+    else:
+        with sqlite3.connect(MAP_DICTIONARY_DB) as connection:
+            rows = read_rows(connection)
+
+    aliases = []
+    exact = {}
+    street_names = set()
+
+    for row in rows:
+        street_id = int(row[0])
+        alias = str(row[1] or "")
+        variants = dictionary_name_variants(alias)
+        if not variants:
+            continue
+
+        aliases.append((street_id, alias, variants))
+        for variant in variants:
+            exact.setdefault(variant, {}).setdefault(street_id, alias)
+            street_names.add(normalize_dictionary_text(variant))
+
+    cache = {
+        "aliases": aliases,
+        "exact": exact,
+        "street_names": street_names
+    }
+    _KYIV_DICTIONARY_CACHE = cache
+    _KYIV_DICTIONARY_CACHE_SIGNATURE = signature
+    print("KYIV DICTIONARY CACHE READY:", {
+        "aliases": len(aliases),
+        "exact_names": len(exact),
+        "street_names": len(street_names)
+    }, flush=True)
+    return cache
+
+
 def dictionary_geometry_lines(geometry_json):
     try:
         geometries = json.loads(geometry_json or "[]")
@@ -1074,22 +1136,24 @@ def dictionary_street_midpoint(lines):
 
 def find_dictionary_street(db, query):
     import difflib
+
     query_variants = dictionary_name_variants(query)
-    # Перевіряємо псевдоніми та канонічні назви.
-    rows = db.execute("""
-        SELECT street_id, alias FROM street_aliases
-        UNION ALL
-        SELECT id AS street_id, name AS alias FROM streets
-    """).fetchall()
-    exact_matches, scored = {}, {}
-    best_alias_by_street = {}
-    for row in rows:
-        street_id = int(row["street_id"])
-        alias = str(row["alias"] or "")
-        alias_variants = dictionary_name_variants(alias)
-        if query_variants.intersection(alias_variants):
-            exact_matches.setdefault(street_id, alias)
-            continue
+    dictionary_cache = get_kyiv_dictionary_cache(db)
+
+    # Спочатку швидка перевірка точних назв та псевдонімів через кеш.
+    exact_matches = {}
+    for variant in query_variants:
+        exact_matches.update(dictionary_cache["exact"].get(variant, {}))
+
+    if len(exact_matches) == 1:
+        street_id, matched_alias = next(iter(exact_matches.items()))
+        return street_id, "exact", matched_alias
+    if len(exact_matches) > 1:
+        return None, "ambiguous", ""
+
+    # Нечітке порівняння виконуємо лише коли точного збігу немає.
+    scored, best_alias_by_street = {}, {}
+    for street_id, alias, alias_variants in dictionary_cache["aliases"]:
         score = max(
             (
                 difflib.SequenceMatcher(None, q, a).ratio()
@@ -1100,11 +1164,6 @@ def find_dictionary_street(db, query):
         if score > scored.get(street_id, 0):
             scored[street_id] = score
             best_alias_by_street[street_id] = alias
-    if len(exact_matches) == 1:
-        street_id, matched_alias = next(iter(exact_matches.items()))
-        return street_id, "exact", matched_alias
-    if len(exact_matches) > 1:
-        return None, "ambiguous", ""
     ranked = sorted(scored.items(), key=lambda item: item[1], reverse=True)
     if not ranked or ranked[0][1] < 0.84:
         print("KYIV DICTIONARY CLOSE STREETS:", [
@@ -1979,15 +2038,7 @@ async def find_location_in_announcement(text):
     dictionary_street_names = set()
     try:
         if os.path.exists(MAP_DICTIONARY_DB):
-            with sqlite3.connect(MAP_DICTIONARY_DB) as dictionary_db:
-                rows = dictionary_db.execute("""
-                    SELECT alias FROM street_aliases
-                    UNION
-                    SELECT name AS alias FROM streets
-                """).fetchall()
-                for row in rows:
-                    for variant in dictionary_name_variants(row[0]):
-                        dictionary_street_names.add(norm(variant))
+            dictionary_street_names = get_kyiv_dictionary_cache()["street_names"]
     except Exception as error:
         print("LOCATION DICTIONARY READ ERROR:", repr(error), flush=True)
 
