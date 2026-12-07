@@ -1353,15 +1353,34 @@ async function searchAddress() {
         type.includes('public_transport') ||
         type.includes('transport');
       const nameMatch = nameMatches(name, placeName) || labelMatch;
+
+      // Geoapify іноді повертає станцію метро як amenity без категорії
+      // station/metro. Дозволяємо такий результат лише коли є щонайменше
+      // два точні однойменні результати в одному кластері до 600 метрів.
+      // Це відсікає однойменні об'єкти в іншій частині Києва.
+      const nearbyExactNameCount = results.filter(function(other) {
+        if (other === item || normalize(other.name) !== wanted) return false;
+        const otherLat = Number(other.lat);
+        const otherLon = Number(other.lon);
+        const distanceMeters = Math.hypot(
+          (Number(item.lat) - otherLat) * 111000,
+          (Number(item.lon) - otherLon) * 111000 *
+            Math.cos(Number(item.lat) * Math.PI / 180)
+        );
+        return distanceMeters <= 600;
+      }).length + 1;
+
+      const knownStationCluster = knownStation && exactName &&
+        nearbyExactNameCount >= 2;
       const accepted = inKyiv && nameMatch && !street && !settlement &&
-        (isMetro(item) || stationType || (knownStation && exactName));
+        (isMetro(item) || stationType || knownStationCluster);
 
       let reason = 'назва не збігається';
       if (!inKyiv) reason = 'поза межами Києва';
       else if (street) reason = 'визначено як вулицю';
       else if (settlement) reason = 'визначено як населений пункт';
       else if (!nameMatch) reason = 'назва не збігається';
-      else if (!isMetro(item) && !stationType && !(knownStation && exactName)) {
+      else if (!isMetro(item) && !stationType && !knownStationCluster) {
         reason = 'немає ознак станції метро';
       } else reason = 'ПРИЙНЯТО';
 
@@ -1383,6 +1402,8 @@ async function searchAddress() {
           labelMatch,
           isMetro: isMetro(item),
           stationType,
+          nearbyExactNameCount,
+          knownStationCluster,
           isStreet: street,
           isSettlement: settlement,
           accepted,
