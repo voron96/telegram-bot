@@ -211,7 +211,7 @@ async function searchAddress() {
     if (foundAt >= 0) {
       requestedLocality = locality;
       queryTokens.splice(foundAt, localityTokens.length);
-      query = queryTokens.join(' ').replace(/\\s+/g, ' ').replace(/^[,\\s]+|[,\\s]+$/g, '');
+      query = queryTokens.join(' ').replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
       break;
     }
   }
