@@ -1,7 +1,7 @@
 // Окремий модуль пошуку карти.
 // Викликається з index.html після ініціалізації елементів і карти.
 function initializeMapSearch() {
-  const MAP_SEARCH_BUILD = '20261207-34';
+  const MAP_SEARCH_BUILD = '20261207-38';
   let mapSearchInProgress = false;
   // Спільна класифікація пошукових запитів.
   function normalizeSearchIntent(value) {
@@ -374,13 +374,13 @@ async function searchAddress() {
     const fetchOptions = { ...(options || {}) };
     const timeoutMs = Number(fetchOptions.timeoutMs) || 3500;
     delete fetchOptions.timeoutMs;
-    const timeout = setTimeout(function() {
-      controller.abort();
-    }, timeoutMs);
+    let timeout = null;
 
     sendSearchLog('provider_started', { provider, timeoutMs });
 
-    try {
+    // Обмежуємо весь запит разом із читанням JSON.
+    // Навіть якщо fetch або читання відповіді зависне, пошук завершиться тайм-аутом.
+    const requestPromise = (async function() {
       const response = await fetch(url, {
         ...fetchOptions,
         signal: controller.signal
@@ -390,7 +390,22 @@ async function searchAddress() {
         throw new Error('HTTP ' + response.status);
       }
 
-      const data = await response.json();
+      return {
+        response,
+        data: await response.json()
+      };
+    })();
+
+    const timeoutPromise = new Promise(function(resolve, reject) {
+      timeout = setTimeout(function() {
+        controller.abort();
+        reject(new Error(provider + ' timeout after ' + timeoutMs + 'ms'));
+      }, timeoutMs);
+    });
+
+    try {
+      const result = await Promise.race([requestPromise, timeoutPromise]);
+      const data = result.data;
       const resultCount = Array.isArray(data)
         ? data.length
         : Array.isArray(data.results)
@@ -401,7 +416,7 @@ async function searchAddress() {
 
       sendSearchLog('provider_completed', {
         provider,
-        status: response.status,
+        status: result.response.status,
         resultCount
       });
 
@@ -410,11 +425,12 @@ async function searchAddress() {
       sendSearchLog('provider_failed', {
         provider,
         error: String(error && error.message || error).slice(0, 250),
-        timedOut: controller.signal.aborted
+        timedOut: controller.signal.aborted ||
+          String(error && error.message || error).includes('timeout after')
       });
       throw error;
     } finally {
-      clearTimeout(timeout);
+      if (timeout !== null) clearTimeout(timeout);
     }
   }
 
