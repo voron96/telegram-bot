@@ -49,6 +49,12 @@ function initializeMapSearch() {
   function isKnownHealthcareSearchText(value) {
     return /(?:охматдит|охмадит|ахматдит|дитяча лікарня|лікарня|госпіталь|hospital|clinic)/iu.test(normalizeSearchIntent(value));
   }
+  function isHousingComplexSearchText(value) {
+    // \b у JavaScript не є межею слова для кирилиці.
+    return /(?:^|\s)(?:жк\.?|житловий комплекс)(?:\s|$)/iu.test(
+      normalizeSearchIntent(value)
+    );
+  }
 
 // ==================================================
 // 9. УНІВЕРСАЛЬНИЙ ПОШУК МІСЦЬ
@@ -299,9 +305,11 @@ async function searchAddress() {
       const data = await response.json();
       const resultCount = Array.isArray(data)
         ? data.length
-        : Array.isArray(data.features)
-          ? data.features.length
-          : null;
+        : Array.isArray(data.results)
+          ? data.results.length
+          : Array.isArray(data.features)
+            ? data.features.length
+            : null;
 
       sendSearchLog('provider_completed', {
         provider,
@@ -693,7 +701,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v8';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v9';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -748,19 +756,46 @@ async function searchAddress() {
     const isMetroQuery = isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
     const isMallRequest = isMallSearchText(searchText) || isMallQuery;
     const isHealthcareRequest = isKnownHealthcareSearchText(searchText);
+    const isHousingComplexRequest = isHousingComplexSearchText(searchText);
     let allResults = [];
 
-    if (isMetroQuery || isMallRequest || isHealthcareRequest) {
+    if (isMetroQuery || isMallRequest || isHealthcareRequest || isHousingComplexRequest) {
+      const reason = isMetroQuery ? 'metro_query' :
+        isMallRequest ? 'mall_query' :
+        isHealthcareRequest ? 'healthcare_query' : 'housing_complex_query';
       sendSearchLog('provider_dispatch', {
         searchText,
         providers: ['geoapify'],
-        reason: isMetroQuery ? 'metro_query' : isMallRequest ? 'mall_query' : 'healthcare_query'
+        reason
       });
       try {
-        allResults = await searchGeoapify(searchText);
+        if (requestedMall === 'Respublika Park') {
+          // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
+          // Офіційна адреса ТРЦ: Кільцева дорога, 1, Київ.
+          const mallQueries = [
+            'ТРЦ Respublika Park, Кільцева дорога, 1, Київ',
+            'Respublika Park, Кільцева дорога, 1, Київ',
+            'Respublika Park, Теремки, Київ'
+          ];
+          for (const mallQuery of mallQueries) {
+            const batch = await searchGeoapify(mallQuery);
+            allResults.push(...batch);
+            const exactMallFound = batch.some(function(item) {
+              const candidateName = normalize(
+                String(item.name || '') + ' ' + String(item.label || '')
+              );
+              return candidateName.includes('respublika') &&
+                candidateName.includes('park');
+            });
+            if (exactMallFound) break;
+          }
+        } else {
+          allResults = await searchGeoapify(searchText);
+        }
       } catch (error) {
         sendSearchLog('geoapify_fallback_failed', {
           searchText,
+          reason,
           message: String(error && error.message || error).slice(0, 250)
         });
       }
@@ -1257,9 +1292,13 @@ function findExactHouse(results, houseNumber) {
 
   
     const searchLocality = requestedLocality || 'Київ';
+    const metroIntent = !explicitStreet && !requestedHouse &&
+      (explicitMetro || isMetroSearchText(placeName, false));
     const scopedQuery = requestedHouse
       ? placeName + ' ' + requestedHouse + ', ' + searchLocality
-      : placeName + ', ' + searchLocality;
+      : metroIntent
+        ? 'станція метро ' + placeName + ', ' + searchLocality
+        : placeName + ', ' + searchLocality;
 
     sendSearchLog('query_sent', { scopedQuery, searchLocality });
     sendSearchLog('search_all_call', { scopedQuery });
@@ -1506,10 +1545,12 @@ function findExactHouse(results, houseNumber) {
         selectedPlace = findMetroStation(results);
 
         if (!selectedPlace) {
-          const metroResults = await searchAll(
-            'станція метро ' + placeName + ', Київ'
-          );
-          selectedPlace = findMetroStation(metroResults);
+          const explicitMetroQuery = 'станція метро ' + placeName + ', Київ';
+          // Не надсилаємо повторно той самий запит до провайдера.
+          if (normalize(scopedQuery) !== normalize(explicitMetroQuery)) {
+            const metroResults = await searchAll(explicitMetroQuery);
+            selectedPlace = findMetroStation(metroResults);
+          }
         }
 
         if (selectedPlace) {
