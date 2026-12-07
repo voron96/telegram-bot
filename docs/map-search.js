@@ -1641,7 +1641,10 @@ async function searchAddress() {
 
       map.setView([item.lat, item.lon], 19);
 
-      setStatus(message + ' ' + item.label);
+      setStatus(
+        (item.aliasNotice ? item.aliasNotice + " " : "") +
+        message + " " + item.label
+      );
       return;
     }
 
