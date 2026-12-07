@@ -2122,7 +2122,16 @@ async def find_location_in_announcement(text):
                     r"ова|єва|ева|ина|іна|ів|їв)$",
                     norm(street_name)
                 )
-                if len(street_words) == 1 and not has_street_prefix and not street_suffix:
+                # "Освіти" — реальна назва вулиці, але її закінчення
+                # не входить до загального переліку суфіксів.
+                known_single_word_streets = {"освіти"}
+
+                if (
+                    len(street_words) == 1
+                    and not has_street_prefix
+                    and not street_suffix
+                    and norm(street_name) not in known_single_word_streets
+                ):
                     continue
 
                 # Діапазони, вік, вагу, кількість і тривалість
