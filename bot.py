@@ -879,6 +879,42 @@ async def save_map_marker(request):
         )
 
 
+# Журнал пошуку карти — записи відображаються в Railway Logs.
+async def map_search_log(request):
+    try:
+        payload = await request.json()
+
+        event = str(payload.get("event", "unknown"))[:60]
+        query = str(payload.get("input", ""))[:300]
+        mode = str(payload.get("mode", ""))[:40]
+        details = payload.get("details", {})
+
+        if not isinstance(details, dict):
+            details = {"value": str(details)[:1000]}
+
+        log_entry = {
+            "event": event,
+            "input": query,
+            "mode": mode,
+            "details": details
+        }
+
+        print(
+            "MAP_SEARCH_LOG:",
+            json.dumps(log_entry, ensure_ascii=False, default=str)[:6000],
+            flush=True
+        )
+
+        return web.json_response({"success": True})
+
+    except Exception as error:
+        print("MAP_SEARCH_LOG_ERROR:", repr(error), flush=True)
+        return web.json_response(
+            {"success": False, "error": "Не вдалося записати журнал"},
+            status=400
+        )
+
+
 # Дозвіл на запити з GitHub Pages
 async def map_options(request):
     return web.Response(
@@ -1946,6 +1982,17 @@ async def start_map_server():
 
     app = web.Application(
         middlewares=[map_cors_middleware]
+    )
+
+    # Журнал пошуку карти
+    app.router.add_post(
+        "/api/map-search-log",
+        map_search_log
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/map-search-log",
+        map_options
     )
 
     # Маркери вакансій
