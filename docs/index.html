@@ -395,7 +395,7 @@ function setStatus(message) {
   statusBox.textContent = message;
 }
 
-// Автозбереження через 45 секунд від часу публікації повідомлення в Telegram.
+// Сервер додає підготовлену мітку через 60 секунд від публікації.
 let vacancyAutoSaveTimer = null;
 let vacancyAutoSaveAt = null;
 let vacancyAutoSaveElapsed = false;
@@ -484,10 +484,9 @@ function startVacancyAutoSaveCountdown(autoSaveAt) {
     });
 
     if (mode === 'vacancy' && selectedPlace) {
-      setStatus('⏳ Минуло 45 секунд від публікації. Автоматично зберігаємо мітку...');
-      saveSelectedPlace('automatic');
+      setStatus('✅ Минуло 60 секунд. Сервер автоматично додає підготовлену мітку на карту.');
     } else {
-      setStatus('⏳ 45 секунд минули. Очікуємо координати — щойно вони з’являться, карта збереже мітку автоматично.');
+      setStatus('⏳ Минуло 60 секунд. Сервер додасть мітку одразу після отримання координат.');
     }
   }, remainingMs);
 }
@@ -512,17 +511,13 @@ function scheduleVacancyAutoSave() {
 
   const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
 
-  // Якщо 45 секунд уже минули, щойно знайдені або пересунуті
-  // координати зберігаються негайно.
+  // Після дедлайну мітку створює серверний фоновий процес.
   if (vacancyAutoSaveElapsed || remainingMs === 0) {
     vacancyAutoSaveElapsed = true;
-    logMapEvent('auto_save_coordinates_ready_after_chat_deadline', {
-      lat: selectedPlace.lat,
-      lon: selectedPlace.lon,
-      label: selectedPlace.label
+    logMapEvent('auto_save_server_deadline_passed', {
+      lat: selectedPlace.lat, lon: selectedPlace.lon, label: selectedPlace.label
     });
-    setStatus('⏳ 45 секунд минули. Автоматично зберігаємо мітку...');
-    saveSelectedPlace('automatic');
+    setStatus('✅ Сервер автоматично додає підготовлену мітку на карту.');
     return;
   }
 
@@ -530,9 +525,9 @@ function scheduleVacancyAutoSave() {
   // Він уже відраховує час від публікації повідомлення в чаті.
   setStatus(
     (selectedPlace.aliasNotice ? selectedPlace.aliasNotice + " " : "") +
-    '✅ Координати знайдено. Мітка автоматично збережеться через ' +
+    '✅ Координати завантажено. Через ' +
     Math.ceil(remainingMs / 1000) +
-    ' сек. від публікації. Її можна пересунути.'
+    ' сек. сервер автоматично додасть мітку. Її можна пересунути й підтвердити раніше.'
   );
 
   logMapEvent('auto_save_waiting_for_original_chat_deadline', {
@@ -1367,21 +1362,20 @@ async function initializeTelegramMode() {
       searchPanel.style.display = 'block';
       startVacancyAutoSaveCountdown(result.auto_save_at);
 
-      if (
-        typeof result.search_address === 'string' &&
-        result.search_address.trim()
-      ) {
-        addressInput.value = result.search_address.trim();
-
-        setStatus(
-          '📍 Знайдено адресу в оголошенні. Шукаємо її на карті...'
-        );
-
-        searchButton.click();
+      if (result.coordinates_ready &&
+          Number.isFinite(Number(result.latitude)) &&
+          Number.isFinite(Number(result.longitude))) {
+        choosePlace(Number(result.latitude), Number(result.longitude),
+          result.label || result.search_address || 'Місце вакансії');
+        map.setView([Number(result.latitude), Number(result.longitude)], 18);
+        setStatus('✅ Координати вже завантажено з фонового пошуку. Мітку можна пересунути та підтвердити.');
+      } else if (result.search_address) {
+        addressInput.value = result.search_address;
+        setStatus('⏳ Фоновий пошук координат ще завершується. Очікуємо результат...');
+        pollPreparedVacancyCoordinates(requestId);
       } else {
-        setStatus(
-          '✅ Доступ дозволено. Адресу в оголошенні не розпізнано. Введіть її в пошук карти.'
-        );
+        setStatus('⏳ Бот шукає адресу та координати у фоновому режимі. Очікуємо результат...');
+        pollPreparedVacancyCoordinates(requestId);
       }
 
     } else {
@@ -1400,6 +1394,35 @@ async function initializeTelegramMode() {
     setStatus(
       error.message || 'Не вдалося перевірити доступ. Карта відкрита тільки для перегляду.'
     );
+  }
+}
+
+async function pollPreparedVacancyCoordinates(requestId) {
+  const startedAt = Date.now();
+  while (mode === 'vacancy' && Date.now() - startedAt < 30000) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    try {
+      const response = await fetch(MAP_API_URL + '/api/map-request-access', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData, request_id: requestId })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) return;
+      if (result.coordinates_ready &&
+          Number.isFinite(Number(result.latitude)) &&
+          Number.isFinite(Number(result.longitude))) {
+        choosePlace(Number(result.latitude), Number(result.longitude),
+          result.label || result.search_address || 'Місце вакансії');
+        map.setView([Number(result.latitude), Number(result.longitude)], 18);
+        setStatus('✅ Фоновий пошук завершено. Координати завантажено. Мітку можна пересунути й підтвердити.');
+        return;
+      }
+    } catch (error) {
+      console.warn('Не вдалося отримати фонові координати:', error);
+    }
+  }
+  if (mode === 'vacancy' && !selectedPlace) {
+    setStatus('⚠️ Координати ще не знайдено. Можна ввести адресу вручну.');
   }
 }
 
