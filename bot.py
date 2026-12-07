@@ -1519,7 +1519,7 @@ async def find_location_in_announcement(text):
         r"(?:вул(?:иця)?\.?|ул(?:ица)?\.?|"
         r"просп(?:ект)?\.?|пр-т|"
         r"бульвар|бул\.?|б-р|"
-        r"пров(?:улок)?\.?|пров\.?|"
+        r"пров(?:улок)?\.?|пров\.?|пер\.?|"
         r"пл(?:оща)?\.?|набережна|шосе|узвіз|алея)"
     )
 
@@ -1644,7 +1644,11 @@ async def find_location_in_announcement(text):
         # Службові слова, які не є назвами вулиць
         "до", "з", "із", "від", "на", "по",
         "за", "для", "через", "після",
-        "перед", "біля", "поруч"
+        "перед", "біля", "поруч",
+        "вантажник", "вантажники", "вантажника", "вантажників",
+        "вантажником", "фрукти", "овочі", "ящик", "ящики",
+        "мішок", "мішки", "роботи", "робота", "година", "години",
+        "екіпаж", "день"
     }
 
     for line in lines:
@@ -1713,6 +1717,14 @@ async def find_location_in_announcement(text):
                     continue
                     
                 # Діапазон чисел (наприклад, 2-3) не є номером будинку.
+                # Не сприймаємо вік (18+), вагу/кількість (10-15)
+                # та тривалість робіт (2-3 години) як номер будинку.
+                tail_after_number = prepared[match.end(2):]
+                if re.match(r"\s*\+", tail_after_number):
+                    continue
+                if re.match(r"\s*[-–—]\s*\d", tail_after_number):
+                    continue
+
                 if re.fullmatch(
                     r"\d{1,4}\s*[-–—]\s*\d{1,4}",
                     house_number
@@ -1757,7 +1769,21 @@ async def find_location_in_announcement(text):
             if norm(street_name) not in forbidden:
                 add(fallback_candidates, "street", street_name)
 
-        
+        # Окрема назва вулиці без слова "вулиця".
+        # Березняківська, Кирилівська тощо: тільки цілий короткий рядок,
+        # без цифр та службових/робочих слів.
+        if re.fullmatch(word, prepared, re.IGNORECASE):
+            standalone_name = prepared.strip()
+            if (
+                len(standalone_name) >= 5
+                and norm(standalone_name) not in forbidden
+                and re.search(
+                    r"(?:івська|ївська|ська|цька|зька|ова|єва|ина|іна|ська)$",
+                    norm(standalone_name)
+                )
+            ):
+                add(fallback_candidates, "street", standalone_name)
+
         # 3. Метро з явним зазначенням.
         metro_re = re.compile(
             r"(?:метро|станц(?:ія|ії)\s+метро|ст\.?\s*м\.?)\s+"
