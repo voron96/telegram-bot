@@ -617,8 +617,17 @@ async function searchAddress() {
   // не зберігаємо: джерело могло бути тимчасово недоступним.
   const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v4';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
-  const cache = searchAddress.cache ||
-    (searchAddress.cache = new Map());
+
+  // Окремо скидаємо кеш у пам'яті при зміні версії.
+  // Інакше старі порожні відповіді v3 могли залишитися в Map
+  // навіть після переходу на новий ключ localStorage v4.
+  if (searchAddress.cacheVersion !== CACHE_STORAGE_KEY) {
+    searchAddress.cache = new Map();
+    searchAddress.cacheLoaded = false;
+    searchAddress.cacheVersion = CACHE_STORAGE_KEY;
+  }
+
+  const cache = searchAddress.cache;
 
   if (!searchAddress.cacheLoaded) {
     try {
