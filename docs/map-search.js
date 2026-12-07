@@ -48,6 +48,7 @@ function initializeMapSearch() {
   }
   const MAP_HEALTHCARE_ALIASES = {
     'охматдит': 'Охматдит',
+    'оматдит': 'Охматдит',
     'охмадит': 'Охматдит',
     'ахматдит': 'Охматдит',
     'феофанія': 'Клінічна лікарня Феофанія',
@@ -815,8 +816,9 @@ async function searchAddress() {
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
     const isMetroQuery = isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
-    const isMallRequest = Boolean(requestedMall) ||
-      isMallSearchText(searchText) || isMallQuery;
+    const isMallRequest = !explicitHousingComplex && (
+      Boolean(requestedMall) || isMallSearchText(searchText) || isMallQuery
+    );
     const isSettlementRequest = explicitCity;
     const isHealthcareRequest = explicitHealthcare ||
       Boolean(requestedHealthcare) || isKnownHealthcareSearchText(searchText);
@@ -894,8 +896,10 @@ async function searchAddress() {
             })
           });
         } else if (isHousingComplexRequest) {
+          // Geoapify Geocoding API не підтримує type=building.
+          // Будівлі повертаються як result_type=building у звичайному пошуку.
           allResults = await searchGeoapify(searchText, {
-            name: placeName, city: 'Kyiv', country: 'Ukraine', type: 'building'
+            name: placeName, city: 'Kyiv', country: 'Ukraine'
           });
           sendSearchLog('housing_provider_results', {
             requested: placeName,
