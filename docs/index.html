@@ -487,6 +487,7 @@ function scheduleVacancyAutoSave() {
     return;
   }
 
+  // Якщо дедлайн уже минув, зберігаємо знайдені координати одразу.
   if (vacancyAutoSaveElapsed ||
       (vacancyAutoSaveAt !== null && Date.now() >= vacancyAutoSaveAt)) {
     vacancyAutoSaveElapsed = true;
@@ -494,20 +495,49 @@ function scheduleVacancyAutoSave() {
       lat: selectedPlace.lat,
       lon: selectedPlace.lon
     });
-    setStatus('⏳ Час від публікації вже минув. Автоматично додаємо мітку...');
+    setStatus('⏳ Минуло 45 секунд від публікації. Автоматично зберігаємо мітку...');
     saveSelectedPlace('automatic');
     return;
   }
 
-  const remainingMs = vacancyAutoSaveAt === null
-    ? 0
-    : Math.max(0, vacancyAutoSaveAt - Date.now());
+  // Повторно озброюємо таймер після знаходження координат.
+  // Це гарантує автозбереження, навіть якщо початковий таймер
+  // спрацював раніше, поки пошук ще не повернув координати.
+  if (vacancyAutoSaveAt === null) {
+    logMapEvent('auto_save_missing_chat_deadline', {
+      lat: selectedPlace.lat,
+      lon: selectedPlace.lon
+    });
+    setStatus('Не отримано час публікації оголошення. Автозбереження не запускатиметься, щоб не поставити мітку завчасно.');
+    return;
+  }
+
+  cancelVacancyAutoSave('rearm_after_coordinates_found');
+  const remainingMs = Math.max(0, vacancyAutoSaveAt - Date.now());
+
+  vacancyAutoSaveTimer = setTimeout(function() {
+    vacancyAutoSaveTimer = null;
+    vacancyAutoSaveElapsed = true;
+
+    logMapEvent('auto_save_chat_deadline_reached', {
+      has_coordinates: Boolean(selectedPlace),
+      lat: selectedPlace ? selectedPlace.lat : null,
+      lon: selectedPlace ? selectedPlace.lon : null
+    });
+
+    if (mode === 'vacancy' && selectedPlace) {
+      setStatus('⏳ Минуло 45 секунд від публікації. Автоматично зберігаємо мітку...');
+      saveSelectedPlace('automatic');
+    } else {
+      setStatus('⏳ 45 секунд від публікації минули. Очікуємо координати для автоматичного збереження.');
+    }
+  }, remainingMs);
 
   setStatus(
     (selectedPlace.aliasNotice ? selectedPlace.aliasNotice + " " : "") +
     '✅ Координати знайдено. Автозбереження відбудеться через ' +
     Math.ceil(remainingMs / 1000) +
-    ' сек. від публікації оголошення. Можна підтвердити раніше.'
+    ' сек. від публікації оголошення. Можна зберегти раніше.'
   );
 
   logMapEvent('auto_save_waiting_for_chat_deadline', {
