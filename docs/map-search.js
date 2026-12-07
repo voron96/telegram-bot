@@ -10,6 +10,26 @@ function initializeMapSearch() {
 async function searchAddress() {
   const originalQuery = addressInput.value.trim();
 
+  function sendSearchLog(event, details) {
+    try {
+      fetch(MAP_API_URL + '/api/map-search-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event,
+          input: originalQuery.slice(0, 300),
+          mode: typeof mode === 'string' ? mode : '',
+          details: details || {}
+        }),
+        keepalive: true
+      }).catch(function(error) {
+        console.warn('Не вдалося надіслати лог пошуку:', error);
+      });
+    } catch (error) {
+      console.warn('Помилка журналу пошуку:', error);
+    }
+  }
+
   if (!originalQuery) {
     setStatus('Введіть назву міста, вулиці, адресу або об’єкта.');
     return;
@@ -144,10 +164,18 @@ async function searchAddress() {
     : query;
 
   if (!placeName) {
+    sendSearchLog('invalid_query', { query, reason: 'empty_place_name' });
     setStatus('Введіть назву місця або вулиці.');
     searchButton.disabled = false;
     return;
   }
+
+  sendSearchLog('search_started', {
+    query,
+    placeName,
+    house: requestedHouse,
+    locality: requestedLocality || 'Київ'
+  });
   
   // --------------------------------------------------
   // 2. ПЕРЕВІРКА КООРДИНАТ
@@ -468,6 +496,10 @@ async function searchAddress() {
     const cached = cache.get(cacheKey);
 
     if (cached && now - cached.time < CACHE_TTL) {
+      sendSearchLog('cache_hit', {
+        searchText,
+        resultCount: cached.results.length
+      });
       return cached.results;
     }
 
@@ -479,6 +511,13 @@ async function searchAddress() {
       searchPhoton(searchText)
     ]);
     const allResults = responses[0].concat(responses[1], responses[2]);
+    sendSearchLog('provider_results', {
+      searchText,
+      kyivGis: responses[0].length,
+      nominatim: responses[1].length,
+      photon: responses[2].length,
+      total: allResults.length
+    });
     const uniqueResults = [];
     const seen = new Map();
 
@@ -935,6 +974,7 @@ function findExactHouse(results, houseNumber) {
       ? placeName + ' ' + requestedHouse + ', ' + searchLocality
       : placeName + ', ' + searchLocality;
 
+    sendSearchLog('query_sent', { scopedQuery, searchLocality });
     let results = await searchAll(scopedQuery);
 
     function belongsToRequestedLocality(item) {
@@ -944,7 +984,14 @@ function findExactHouse(results, houseNumber) {
       // Не враховуємо county/область: Боярка не є Києвом.
       return city === wanted || suburb === wanted;
     }
+    const beforeLocalityFilter = results.length;
     results = results.filter(belongsToRequestedLocality);
+    sendSearchLog('locality_filter', {
+      searchLocality,
+      before: beforeLocalityFilter,
+      after: results.length,
+      rejected: beforeLocalityFilter - results.length
+    });
 
     // Якщо очищений запит не дав відповідного результату,
     // пробуємо початковий текст.
@@ -1257,6 +1304,20 @@ function findExactHouse(results, houseNumber) {
     // ------------------------------------------------
 
     if (!selectedPlace) {
+      sendSearchLog('search_not_found', {
+        scopedQuery,
+        resultCount: results.length,
+        candidates: results.slice(0, 8).map(function(item) {
+          return {
+            name: String(item.name || '').slice(0, 100),
+            street: String(item.street || '').slice(0, 100),
+            city: String(item.city || '').slice(0, 80),
+            suburb: String(item.suburb || '').slice(0, 80),
+            type: String(item.resultType || item.addressType || '').slice(0, 80),
+            source: String(item.source || '').slice(0, 40)
+          };
+        })
+      });
       setStatus(
         'Місце не знайдено. Спробуйте коротшу назву або інше написання.'
       );
@@ -1273,12 +1334,25 @@ function findExactHouse(results, houseNumber) {
       return;
     }
 
+    sendSearchLog('search_found', {
+      name: String(selectedPlace.name || '').slice(0, 120),
+      street: String(selectedPlace.street || '').slice(0, 120),
+      label: String(selectedPlace.label || '').slice(0, 250),
+      lat: selectedPlace.lat,
+      lon: selectedPlace.lon,
+      source: selectedPlace.source || '',
+      type: selectedPlace.resultType || selectedPlace.addressType || '',
+      resultMessage
+    });
     showSelectedPlace(selectedPlace, resultMessage);
 
     resultsBox.style.display = 'none';
     resultsBox.innerHTML = '';
 
   } catch (error) {
+    sendSearchLog('search_error', {
+      message: String(error && error.message || error).slice(0, 300)
+    });
     console.error('ADDRESS SEARCH ERROR:', error);
 
     setStatus(
