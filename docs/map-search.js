@@ -1923,14 +1923,18 @@ async function searchAddress() {
           return exact;
         }
 
-        // Дозволяємо одну помилку в короткій назві.
+        // Дозволяємо одну помилку в короткій назві та до двох
+        // помилок у довгих назвах (зайва/пропущена літера).
+        // Виправляємо лише тоді, коли збіг рівно один.
         const closeMatches = metroNames.filter(function(name) {
           const candidate = normalize(name);
+          const longName = candidate.length >= 10 && wanted.length >= 10;
+          const maxDistance = longName ? 2 : 1;
 
           return (
             candidate.length >= 5 &&
-            Math.abs(candidate.length - wanted.length) <= 1 &&
-            spellingDistance(candidate, wanted) <= 1
+            Math.abs(candidate.length - wanted.length) <= maxDistance &&
+            spellingDistance(candidate, wanted) <= maxDistance
           );
         });
 
