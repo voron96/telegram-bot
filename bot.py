@@ -349,7 +349,17 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         if latitude is None or longitude is None:
             with sqlite3.connect(MAP_DB) as db:
                 db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
-            print("AUTO LOCATION: координати поки не знайдено", request_id, search_address, flush=True)
+            print("AUTO LOCATION: координати поки не знайдено; повторимо фоновий пошук", request_id, search_address, flush=True)
+            await asyncio.sleep(8)
+            with sqlite3.connect(MAP_DB) as db:
+                still_pending = db.execute(
+                    "SELECT 1 FROM pending_map_requests WHERE request_id = ?",
+                    (request_id,)
+                ).fetchone()
+            if still_pending:
+                create_background_task(
+                    auto_detect_vacancy_location(request_id, chat_id, message_id)
+                )
             return
         if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
             print("AUTO LOCATION: координати поза Києвом та областю", flush=True)
