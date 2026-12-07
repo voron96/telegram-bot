@@ -898,8 +898,9 @@ async def map_geoapify_search(request):
                 status=503
             )
 
+        # Підтримуємо як звичайний текстовий, так і структурований пошук.
+        # Для метро name=... значно точніше за фразу "станція метро ...".
         params = {
-            "text": query,
             "format": "json",
             "lang": "uk",
             "filter": "countrycode:ua",
@@ -907,6 +908,16 @@ async def map_geoapify_search(request):
             "limit": "20",
             "apiKey": api_key
         }
+
+        structured_name = str(payload.get("name", "")).strip()[:150]
+        if structured_name:
+            params["name"] = structured_name
+            for field in ("city", "country", "type"):
+                value = str(payload.get(field, "")).strip()
+                if value:
+                    params[field] = value
+        else:
+            params["text"] = query
 
         timeout = aiohttp.ClientTimeout(total=12)
         async with aiohttp.ClientSession(timeout=timeout) as session:
