@@ -280,7 +280,7 @@ button:disabled {
 </div>
 
 <script src="./leaflet.js"></script>
-<script src="./map-search.js?v=20261207-30"></script>
+<script src="./map-search.js?v=20261207-31"></script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
 <script>
@@ -395,6 +395,45 @@ function setStatus(message) {
   statusBox.textContent = message;
 }
 
+// Автозбереження мітки вакансії через 45 секунд після успішного пошуку.
+let vacancyAutoSaveTimer = null;
+
+function cancelVacancyAutoSave() {
+  if (vacancyAutoSaveTimer !== null) {
+    clearTimeout(vacancyAutoSaveTimer);
+    vacancyAutoSaveTimer = null;
+  }
+}
+
+function scheduleVacancyAutoSave() {
+  cancelVacancyAutoSave();
+
+  if (mode !== 'vacancy' || !selectedPlace) {
+    return;
+  }
+
+  const expectedLat = selectedPlace.lat;
+  const expectedLon = selectedPlace.lon;
+
+  setStatus('✅ Координати знайдено. Якщо місце правильне, мітка автоматично додасться через 45 секунд. Можна скасувати.');
+
+  vacancyAutoSaveTimer = setTimeout(function() {
+    vacancyAutoSaveTimer = null;
+
+    if (
+      mode !== 'vacancy' ||
+      !selectedPlace ||
+      selectedPlace.lat !== expectedLat ||
+      selectedPlace.lon !== expectedLon
+    ) {
+      return;
+    }
+
+    setStatus('⏳ Минуло 45 секунд. Автоматично додаємо мітку...');
+    saveButton.click();
+  }, 45000);
+}
+
 function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, function(char) {
     const entities = {
@@ -423,6 +462,10 @@ function isInsideRegion(lat, lon) {
 function setMode(newMode) {
   mode = newMode;
 
+  if (mode !== 'vacancy') {
+    cancelVacancyAutoSave();
+  }
+
   if (mode === 'home') {
     modeLabel.textContent =
       '🏠 Виберіть місце для домашньої позначки';
@@ -441,6 +484,8 @@ function setMode(newMode) {
 }
 
 function clearTemporaryMarker() {
+  cancelVacancyAutoSave();
+
   if (temporaryMarker) {
     map.removeLayer(temporaryMarker);
     temporaryMarker = null;
@@ -922,6 +967,8 @@ gpsButton.addEventListener('click', function() {
 
 
 saveButton.addEventListener('click', async function() {
+  cancelVacancyAutoSave();
+
   if (!selectedPlace) {
     setStatus('Спочатку виберіть місце на карті.');
     return;
