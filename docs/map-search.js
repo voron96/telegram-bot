@@ -1754,6 +1754,15 @@ async function searchAddress() {
             resultMessage = selectedPlace.message ||
               "📚 Знайдено адресу в резервній базі:";
           }
+
+          // Якщо база не має координат будинку, пробуємо знайти саму вулицю.
+          // Це дозволяє поставити орієнтовну мітку замість повної відмови.
+          if (!selectedPlace) {
+            selectedPlace = await searchKyivDictionaryFallback(dictionaryStreetName, "");
+            if (selectedPlace) {
+              resultMessage = "📍 Будинок не знайдено; мітку встановлено за координатами вулиці:";
+            }
+          }
         }
 
         if (!selectedPlace) {
