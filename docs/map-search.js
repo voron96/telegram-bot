@@ -1234,7 +1234,7 @@ function findExactHouse(results, houseNumber) {
     // Для вакансії карта сама підтверджує знайдений результат
     // тим самим обробником, який викликає зелена галочка.
     // Домашню позначку автоматично не зберігаємо.
-    if (mode === 'vacancy' && selectedPlace) {
+    if (mode === 'vacancy') {
       setStatus(message + ' Автоматично зберігаємо мітку...');
       saveButton.click();
       return;
