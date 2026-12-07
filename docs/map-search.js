@@ -712,7 +712,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v9';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v10';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -1172,11 +1172,43 @@ async function searchAddress() {
   // --------------------------------------------------
 
   function findMetroStation(results) {
-    return bestMatch(
-      results,
-      placeName,
-      isMetro
-    );
+    const wanted = normalize(placeName);
+    const knownStation = MAP_METRO_NAMES.some(function(name) {
+      return normalize(name) === wanted;
+    });
+
+    return bestMatch(results, placeName, function(item) {
+      if (isMetro(item)) return true;
+
+      // Geoapify часом повертає станцію як звичайний amenity/POI
+      // без слів station або metro у типі. Оскільки сюди потрапляємо
+      // лише для відомої назви метро або явного запиту "метро ...",
+      // дозволяємо точний збіг назви в межах Києва.
+      const type = getItemType(item);
+      const name = normalize(item.name);
+      const label = normalize(item.label);
+      const exactName = name === wanted;
+      const exactLabel = label === wanted || label.startsWith(wanted + ' ');
+      const inKyiv =
+        Number(item.lat) >= 50.20 && Number(item.lat) <= 50.65 &&
+        Number(item.lon) >= 30.20 && Number(item.lon) <= 30.90;
+      const transportCategory =
+        type.includes('station') ||
+        type.includes('subway') ||
+        type.includes('railway') ||
+        type.includes('public_transport') ||
+        type.includes('transport');
+
+      return (
+        inKyiv &&
+        !isStreet(item) &&
+        !isSettlement(item) &&
+        (
+          transportCategory ||
+          (knownStation && (exactName || exactLabel) && isPOI(item))
+        )
+      );
+    });
   }
 
   // --------------------------------------------------
@@ -1665,10 +1697,14 @@ function findExactHouse(results, houseNumber) {
         candidates: results.slice(0, 8).map(function(item) {
           return {
             name: String(item.name || '').slice(0, 100),
+            label: String(item.label || '').slice(0, 160),
             street: String(item.street || '').slice(0, 100),
             city: String(item.city || '').slice(0, 80),
             suburb: String(item.suburb || '').slice(0, 80),
             type: String(item.resultType || item.addressType || '').slice(0, 80),
+            categories: String(item.objectClass || '').slice(0, 120),
+            lat: item.lat,
+            lon: item.lon,
             source: String(item.source || '').slice(0, 40)
           };
         })
