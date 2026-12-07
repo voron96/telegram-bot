@@ -183,6 +183,9 @@ async function searchAddress() {
     'аладдін': 'Аладдін', 'new way': 'New Way'
   };
   const requestedMall = mallAliases[normalize(placeName)] || '';
+  const isMallQuery = Boolean(requestedMall) ||
+    /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|торгов(?:ий|ельний)\s+комплекс|shopping\s+mall)/iu.test(query);
+
   if (requestedMall) {
     placeName = requestedMall;
     sendSearchLog('mall_alias_resolved', { requested: query, resolved: requestedMall });
@@ -227,7 +230,7 @@ async function searchAddress() {
   async function fetchSearchProvider(url, provider, options) {
     const controller = new AbortController();
     const fetchOptions = { ...(options || {}) };
-    const timeoutMs = Number(fetchOptions.timeoutMs) || 2500;
+    const timeoutMs = Number(fetchOptions.timeoutMs) || 4500;
     delete fetchOptions.timeoutMs;
     const timeout = setTimeout(function() {
       controller.abort();
@@ -706,11 +709,15 @@ async function searchAddress() {
       'Майдан Незалежності','Поштова площа','Контрактова площа',
       'Тараса Шевченка','Почайна','Оболонь','Мінська','Героїв Дніпра'
     ];
+    const cleanMetroQuery = normalize(searchText)
+      .replace(/,?\s*київ$/iu, '')
+      .trim();
+    const hasStreetSuffix = /(?:вулиця|вул\.?|проспект|просп\.?|бульвар|бул\.?|провулок|пров\.?|шосе|набережна)$/iu.test(cleanMetroQuery);
     const isMetroQuery =
       /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText) ||
-      knownMetroNames.some(name => normalize(searchText).startsWith(normalize(name) + ' '));
-    const isMallQuery = Boolean(requestedMall) ||
-      /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|торгов(?:ий|ельний)\s+комплекс|shopping\s+mall)/iu.test(originalQuery);
+      (!hasStreetSuffix && knownMetroNames.some(
+        name => cleanMetroQuery === normalize(name)
+      ));
     let allResults = [];
 
     if (isMetroQuery || isMallQuery) {
@@ -1445,16 +1452,15 @@ function findExactHouse(results, houseNumber) {
       if (!explicitCity && !explicitStreet && (explicitMetro || knownMetro)) {
         setStatus('🚇 Шукаємо станцію метро...');
 
-        // Спочатку шукаємо саме станцію метро.
-        let metroResults = await searchAll(
-          'станція метро ' + placeName + ', Київ'
-        );
+        // Спочатку перевіряємо результати загального пошуку.
+        // Додатковий запит до Geoapify — лише якщо станцію не знайдено.
+        selectedPlace = findMetroStation(results);
 
-        selectedPlace = findMetroStation(metroResults);
-
-        // Остання перевірка — початкові результати.
         if (!selectedPlace) {
-          selectedPlace = findMetroStation(results);
+          const metroResults = await searchAll(
+            'станція метро ' + placeName + ', Київ'
+          );
+          selectedPlace = findMetroStation(metroResults);
         }
 
         if (selectedPlace) {
