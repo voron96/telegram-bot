@@ -106,15 +106,17 @@ async function searchAddress() {
     return;
   }
 
-  // Новий пошук скасовує попередній таймер, щоб стара адреса не збереглася.
-  if (typeof cancelVacancyAutoSave === 'function') {
-    cancelVacancyAutoSave();
-  }
-
-    if (searchButton.disabled) {
+  // Ігноруємо повторний виклик, поки попередній пошук ще виконується.
+  // Важливо перевірити це ДО скасування таймера автозбереження.
+  if (searchButton.disabled) {
     return;
   }
 
+  // Новий повноцінний пошук скасовує попередній таймер,
+  // щоб стара адреса не збереглася.
+  if (typeof cancelVacancyAutoSave === 'function') {
+    cancelVacancyAutoSave();
+  }
 
   searchButton.disabled = true;
   resultsBox.style.display = 'none';
