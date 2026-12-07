@@ -1,6 +1,56 @@
 // Окремий модуль пошуку карти.
 // Викликається з index.html після ініціалізації елементів і карти.
 function initializeMapSearch() {
+  // Спільна класифікація пошукових запитів.
+  function normalizeSearchIntent(value) {
+    return String(value || '').toLocaleLowerCase('uk-UA')
+      .replace(/[’'\x60ʼ]/g, '').replace(/[.,;:()[\]"!?/\\]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  const MAP_METRO_NAMES = [
+    'Академмістечко','Житомирська','Святошин','Нивки','Берестейська','Шулявська',
+    'Політехнічний інститут','Вокзальна','Університет','Театральна','Хрещатик',
+    'Арсенальна','Дніпро','Гідропарк','Лівобережна','Дарниця','Чернігівська',
+    'Лісова','Сирець','Дорогожичі','Лук’янівська','Золоті ворота','Палац спорту',
+    'Кловська','Печерська','Звіринецька','Видубичі','Славутич','Осокорки','Позняки',
+    'Харківська','Вирлиця','Бориспільська','Червоний хутір','Теремки','Іподром',
+    'Виставковий центр','Васильківська','Голосіївська','Деміївська','Либідська',
+    'Палац Україна','Олімпійська','Площа Українських Героїв','Майдан Незалежності',
+    'Поштова площа','Контрактова площа','Тараса Шевченка','Почайна','Оболонь',
+    'Мінська','Героїв Дніпра'
+  ];
+  const MAP_MALL_NAMES = [
+    'республіка','республіка парк','respublika park','ретровіль','ретровиль',
+    'блокбастер','лавіна','лавина','lavina mall','гулівер','gulliver',
+    'оушен плаза','океан плаза','ocean plaza','караван','даринок','скаймол',
+    'skymall','дрім таун','dream town','рівер молл','river mall','cosmo multimall',
+    'арт молл','цум','глобус','метроград','променада центр','аладдін','new way'
+  ];
+  function isMallSearchText(value) {
+    const raw = String(value || '');
+    const q = normalizeSearchIntent(raw)
+      .replace(/^(?:трц|тц|торговий центр|торговельний центр|торговий комплекс|торговельний комплекс)\s+/u, '')
+      .replace(/,?\s*київ$/u, '').trim();
+    return /(?:\bтрц\b|\bтц\b|торгов(?:ий|ельний)\s+(?:центр|комплекс)|shopping\s+mall)/iu.test(raw) ||
+      MAP_MALL_NAMES.includes(q);
+  }
+  function isMetroSearchText(value, forceStreet) {
+    if (forceStreet) return false;
+    const raw = String(value || '');
+    const q = normalizeSearchIntent(raw)
+      .replace(/^(?:станція метро|станция метро|метро)\s+/u, '')
+      .replace(/,?\s*київ$/u, '').trim();
+    if (!q || /\d+\s*[а-яa-z]?$/iu.test(q)) return false;
+    if (/^(?:вулиця|вул|улица|ул|проспект|просп|бульвар|бул|провулок|пров|площа|пл)\b/iu.test(raw.trim())) return false;
+    if (/(?:вулиця|вул|улица|ул|проспект|просп|бульвар|бул|провулок|пров|шосе|набережна)$/iu.test(q)) return false;
+    return /^(?:станція метро|станция метро|метро)\s+/iu.test(raw) ||
+      MAP_METRO_NAMES.some(name => normalizeSearchIntent(name) === q);
+  }
+  function isKnownHealthcareSearchText(value) {
+    return /(?:охматдит|охмадит|ахматдит|дитяча лікарня|лікарня|госпіталь|hospital|clinic)/iu.test(normalizeSearchIntent(value));
+  }
+
+async function searchAddress() {
 // ==================================================
 // 9. УНІВЕРСАЛЬНИЙ ПОШУК МІСЦЬ
 // МЕТРО, МІСТА, СЕЛА, ВУЛИЦІ, БУДИНКИ,
@@ -183,8 +233,7 @@ async function searchAddress() {
     'аладдін': 'Аладдін', 'new way': 'New Way'
   };
   const requestedMall = mallAliases[normalize(placeName)] || '';
-  const isMallQuery = Boolean(requestedMall) ||
-    /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|торгов(?:ий|ельний)\s+комплекс|shopping\s+mall)/iu.test(query);
+  const isMallQuery = isMallSearchText(originalQuery) || isMallSearchText(placeName);
 
   if (requestedMall) {
     placeName = requestedMall;
@@ -230,7 +279,7 @@ async function searchAddress() {
   async function fetchSearchProvider(url, provider, options) {
     const controller = new AbortController();
     const fetchOptions = { ...(options || {}) };
-    const timeoutMs = Number(fetchOptions.timeoutMs) || 4500;
+    const timeoutMs = Number(fetchOptions.timeoutMs) || 3500;
     delete fetchOptions.timeoutMs;
     const timeout = setTimeout(function() {
       controller.abort();
@@ -323,7 +372,8 @@ async function searchAddress() {
 
       const data = await fetchSearchProvider(
         endpoint + params.toString(),
-        'kyiv_gis_addresses'
+        'kyiv_gis_addresses',
+        { timeoutMs: 1600 }
       );
 
       if (!data.error && Array.isArray(data.features)) {
@@ -390,7 +440,8 @@ async function searchAddress() {
       'KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/MapServer/1/query?';
     const streetData = await fetchSearchProvider(
       streetEndpoint + streetParams.toString(),
-      'kyiv_gis_streets'
+      'kyiv_gis_streets',
+      { timeoutMs: 1600 }
     );
 
     if (!streetData.error && Array.isArray(streetData.features)) {
@@ -446,7 +497,7 @@ async function searchAddress() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: searchText }),
-        timeoutMs: 4500
+        timeoutMs: 3500
       }
     );
 
@@ -643,7 +694,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v6';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v7';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -695,36 +746,16 @@ async function searchAddress() {
     // Станції метро та об'єкти не шукаємо у вуличному шарі GIS.
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
-    const knownMetroNames = [
-      'Академмістечко','Житомирська','Святошин','Нивки','Берестейська',
-      'Шулявська','Політехнічний інститут','Вокзальна','Університет',
-      'Театральна','Хрещатик','Арсенальна','Дніпро','Гідропарк',
-      'Лівобережна','Дарниця','Чернігівська','Лісова','Сирець',
-      'Дорогожичі','Лук’янівська','Золоті ворота','Палац спорту',
-      'Кловська','Печерська','Звіринецька','Видубичі','Славутич',
-      'Осокорки','Позняки','Харківська','Вирлиця','Бориспільська',
-      'Червоний хутір','Теремки','Іподром','Виставковий центр',
-      'Васильківська','Голосіївська','Деміївська','Либідська',
-      'Палац Україна','Олімпійська','Площа Українських Героїв',
-      'Майдан Незалежності','Поштова площа','Контрактова площа',
-      'Тараса Шевченка','Почайна','Оболонь','Мінська','Героїв Дніпра'
-    ];
-    const cleanMetroQuery = normalize(searchText)
-      .replace(/,?\s*київ$/iu, '')
-      .trim();
-    const hasStreetSuffix = /(?:вулиця|вул\.?|проспект|просп\.?|бульвар|бул\.?|провулок|пров\.?|шосе|набережна)$/iu.test(cleanMetroQuery);
-    const isMetroQuery =
-      /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText) ||
-      (!hasStreetSuffix && knownMetroNames.some(
-        name => cleanMetroQuery === normalize(name)
-      ));
+    const isMetroQuery = isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
+    const isMallRequest = isMallSearchText(searchText) || isMallQuery;
+    const isHealthcareRequest = isKnownHealthcareSearchText(searchText);
     let allResults = [];
 
-    if (isMetroQuery || isMallQuery) {
+    if (isMetroQuery || isMallRequest || isHealthcareRequest) {
       sendSearchLog('provider_dispatch', {
         searchText,
         providers: ['geoapify'],
-        reason: isMetroQuery ? 'metro_query' : 'mall_query'
+        reason: isMetroQuery ? 'metro_query' : isMallRequest ? 'mall_query' : 'healthcare_query'
       });
       try {
         allResults = await searchGeoapify(searchText);
@@ -1125,7 +1156,7 @@ async function searchAddress() {
       placeName,
       function(item) {
         return (
-          isPOI(item) &&
+          (isPOI(item) || isKnownHealthcareSearchText(originalQuery)) &&
           !isMetro(item) &&
           !isSettlement(item) &&
           !isStreet(item)
@@ -1498,7 +1529,7 @@ function findExactHouse(results, houseNumber) {
           ? '🛍️ Шукаємо торговий центр...'
           : 'Шукаємо торгові центри та інші об’єкти...');
 
-        if (isMallQuery) {
+        if (isMallSearchText(originalQuery) || isMallSearchText(placeName)) {
           selectedPlace = bestMatch(results, placeName, function(item) {
             const type = getItemType(item);
             const name = normalize(item.name || '');
