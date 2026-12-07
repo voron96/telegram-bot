@@ -1033,11 +1033,23 @@ saveButton.addEventListener('click', async function() {
 
     const params = new URLSearchParams(window.location.search);
 
-    const requestId =
+    let requestId =
       params.get('request_id') ||
       (tg.initDataUnsafe && tg.initDataUnsafe.start_param
         ? tg.initDataUnsafe.start_param
-        : '');
+        : '') ||
+      params.get('tgWebAppStartParam') ||
+      params.get('startapp') ||
+      '';
+
+    if (!requestId && tg.initData) {
+      const initParams = new URLSearchParams(tg.initData);
+      requestId = initParams.get('start_param') || '';
+    }
+
+    if (requestId.startsWith('marker_')) {
+      requestId = '';
+    }
 
     if (!requestId) {
       setStatus('Не знайдено запит на додавання вакансії.');
