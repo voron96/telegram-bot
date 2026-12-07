@@ -1176,11 +1176,6 @@ async def map_kyiv_dictionary_search(request):
                     label = street["name"] + ", " + str(address["house_number"])
                     message = "📚 Знайдено точну адресу в резервній базі:"
                 else:
-                    if not lines:
-                        return web.json_response({
-                            "success": True, "found": False,
-                            "reason": "house_missing_and_no_street_geometry"
-                        })
                     number_match = re.match(r"^(\d+)", normalized_house)
                     if not number_match:
                         return web.json_response({
@@ -1201,28 +1196,53 @@ async def map_kyiv_dictionary_search(request):
                         if not found_number:
                             continue
                         numeric = int(found_number.group(1))
+                        candidate = (
+                            numeric,
+                            float(row["latitude"]),
+                            float(row["longitude"]),
+                            str(row["normalized_house_number"] or "")
+                        )
                         if numeric < wanted_number and (lower is None or numeric > lower[0]):
-                            lower = (numeric, float(row["latitude"]), float(row["longitude"]))
+                            lower = candidate
                         if numeric > wanted_number and (upper is None or numeric < upper[0]):
-                            upper = (numeric, float(row["latitude"]), float(row["longitude"]))
-                    if not lower or not upper:
+                            upper = candidate
+
+                    if lower and upper:
+                        ratio = (wanted_number - lower[0]) / (upper[0] - lower[0])
+                        estimated_lat = lower[1] + (upper[1] - lower[1]) * ratio
+                        estimated_lon = lower[2] + (upper[2] - lower[2]) * ratio
+                        snapped = dictionary_project_to_street(
+                            estimated_lat, estimated_lon, lines
+                        ) if lines else None
+                        if snapped:
+                            latitude, longitude = snapped
+                        else:
+                            latitude, longitude = estimated_lat, estimated_lon
+                        message = "📍 Точний будинок не знайдено; визначено орієнтовне місце між сусідніми адресами:"
+                    elif lower or upper:
+                        # Якщо з одного боку вулиці немає сусіднього номера,
+                        # використовуємо координати найближчого наявного будинку.
+                        nearest = lower or upper
+                        latitude, longitude = nearest[1], nearest[2]
+                        message = "📍 Точний будинок не знайдено; використано координати найближчого будинку:"
+                    elif lines:
+                        # Якщо адресних точок на цій вулиці немає, ставимо мітку на самій вулиці.
+                        midpoint = dictionary_street_midpoint(lines)
+                        if not midpoint:
+                            return web.json_response({
+                                "success": True, "found": False,
+                                "reason": "street_midpoint_failed"
+                            })
+                        latitude, longitude = midpoint
+                        message = "📍 Будинки не знайдені; використано координати вулиці:"
+                    else:
                         return web.json_response({
                             "success": True, "found": False,
-                            "reason": "no_numbered_neighbors_for_estimate"
+                            "reason": "no_house_coordinates_or_street_geometry"
                         })
-                    ratio = (wanted_number - lower[0]) / (upper[0] - lower[0])
-                    estimated_lat = lower[1] + (upper[1] - lower[1]) * ratio
-                    estimated_lon = lower[2] + (upper[2] - lower[2]) * ratio
-                    snapped = dictionary_project_to_street(estimated_lat, estimated_lon, lines)
-                    if not snapped:
-                        return web.json_response({
-                            "success": True, "found": False,
-                            "reason": "street_geometry_projection_failed"
-                        })
-                    latitude, longitude = snapped
+
                     exact = False
-                    label = street["name"] + ", біля №" + house_query
-                    message = "📍 Точний будинок не знайдено; визначено орієнтовне місце на вулиці:"
+                    label = street["name"] + ", орієнтир №" + house_query
             else:
                 if not lines:
                     return web.json_response({
