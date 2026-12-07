@@ -373,16 +373,9 @@ async def add_pin_button(update, context):
                 msg.date.timestamp()
             ))
 
-        # Якщо користувач не відкриє карту або не підтвердить мітку,
-        # запит автоматично завершиться після закінчення терміну.
-        asyncio.create_task(
-            expire_map_request(
-                context,
-                request_id,
-                msg.chat_id,
-                sent.message_id
-            )
-        )
+        # Кнопка та запит мають діяти всі 50 хвилин.
+        # Достроковий таймер на 5 хвилин тут не запускаємо.
+        # Прострочені запити видаляє cleanup_expired_map_requests().
 
     except Exception as error:
         print("ADD PIN BUTTON ERROR:", repr(error))
