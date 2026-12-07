@@ -397,18 +397,46 @@ function setStatus(message) {
 
 // Автозбереження мітки вакансії через 45 секунд після успішного пошуку.
 let vacancyAutoSaveTimer = null;
+let vacancySaveInProgress = false;
 
-function cancelVacancyAutoSave() {
+// Єдиний журнал подій автозбереження та відповіді сервера.
+function logMapEvent(event, details) {
+  try {
+    fetch(MAP_API_URL + '/api/map-search-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: event,
+        input: addressInput.value.trim().slice(0, 300),
+        mode: mode,
+        details: details || {}
+      }),
+      keepalive: true
+    }).catch(function(error) {
+      console.warn('Не вдалося записати подію карти:', error);
+    });
+  } catch (error) {
+    console.warn('Помилка журналу карти:', error);
+  }
+}
+
+function cancelVacancyAutoSave(reason) {
   if (vacancyAutoSaveTimer !== null) {
     clearTimeout(vacancyAutoSaveTimer);
     vacancyAutoSaveTimer = null;
+    logMapEvent('auto_save_cancelled', {
+      reason: reason || 'unspecified'
+    });
   }
 }
 
 function scheduleVacancyAutoSave() {
-  cancelVacancyAutoSave();
+  cancelVacancyAutoSave('rescheduled');
 
   if (mode !== 'vacancy' || !selectedPlace) {
+    logMapEvent('auto_save_not_scheduled', {
+      reason: 'wrong_mode_or_missing_coordinates'
+    });
     return;
   }
 
@@ -420,8 +448,19 @@ function scheduleVacancyAutoSave() {
     '✅ Координати знайдено. Якщо місце правильне, мітка автоматично додасться через 45 секунд. Можна скасувати.'
   );
 
+  logMapEvent('auto_save_scheduled', {
+    delay_ms: 45000,
+    lat: expectedLat,
+    lon: expectedLon,
+    label: selectedPlace.label
+  });
+
   vacancyAutoSaveTimer = setTimeout(function() {
     vacancyAutoSaveTimer = null;
+    logMapEvent('auto_save_timer_fired', {
+      lat: expectedLat,
+      lon: expectedLon
+    });
 
     if (
       mode !== 'vacancy' ||
@@ -429,11 +468,17 @@ function scheduleVacancyAutoSave() {
       selectedPlace.lat !== expectedLat ||
       selectedPlace.lon !== expectedLon
     ) {
+      logMapEvent('auto_save_skipped', {
+        reason: 'mode_or_coordinates_changed',
+        currentMode: mode,
+        currentLat: selectedPlace ? selectedPlace.lat : null,
+        currentLon: selectedPlace ? selectedPlace.lon : null
+      });
       return;
     }
 
     setStatus('⏳ Минуло 45 секунд. Автоматично додаємо мітку...');
-    saveButton.click();
+    saveSelectedPlace('automatic');
   }, 45000);
 }
 
@@ -969,8 +1014,15 @@ gpsButton.addEventListener('click', function() {
 });
 
 
-saveButton.addEventListener('click', async function() {
-  cancelVacancyAutoSave();
+async function saveSelectedPlace(source) {
+  cancelVacancyAutoSave('save_started');
+
+  if (mode === 'vacancy' && vacancySaveInProgress) {
+    logMapEvent('save_ignored', { source: source || 'unknown', reason: 'already_in_progress' });
+    return;
+  }
+
+  logMapEvent('save_handler_started', { source: source || 'manual' });
 
   if (!selectedPlace) {
     setStatus('Спочатку виберіть місце на карті.');
@@ -1056,8 +1108,15 @@ saveButton.addEventListener('click', async function() {
       return;
     }
 
+    vacancySaveInProgress = true;
     saveButton.disabled = true;
     setStatus('Зберігаємо позначку вакансії...');
+    logMapEvent('save_request_started', {
+      source: source || 'manual',
+      request_id: requestId,
+      lat: selectedPlace.lat,
+      lon: selectedPlace.lon
+    });
 
     try {
       const response = await fetch(MAP_API_URL + '/api/markers', {
@@ -1077,8 +1136,18 @@ saveButton.addEventListener('click', async function() {
       const result = await response.json();
 
       if (!response.ok || !result.success) {
+        logMapEvent('save_request_rejected', {
+          source: source || 'manual',
+          http_status: response.status,
+          error: result.error || 'unknown'
+        });
         throw new Error(result.error || 'Сервер не зміг зберегти позначку.');
       }
+
+      logMapEvent('save_request_succeeded', {
+        source: source || 'manual',
+        marker_id: result.marker_id
+      });
 
       clearTemporaryMarker();
       setMode('view');
@@ -1088,15 +1157,24 @@ saveButton.addEventListener('click', async function() {
       setStatus('Позначку вакансії успішно збережено! Вона вже відображається на карті.');
     } catch (error) {
       console.error('Помилка збереження вакансії:', error);
+      logMapEvent('save_request_failed', {
+        source: source || 'manual',
+        error: String(error && error.message ? error.message : error)
+      });
       setStatus(error.message || 'Не вдалося зберегти позначку. Спробуйте ще раз.');
     } finally {
       saveButton.disabled = false;
+      vacancySaveInProgress = false;
     }
 
     return;
   }
 
   setStatus('Оберіть режим перед збереженням.');
+}
+
+saveButton.addEventListener('click', function() {
+  saveSelectedPlace('manual');
 });
 
 // ==================================================
