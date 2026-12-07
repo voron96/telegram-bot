@@ -106,6 +106,11 @@ async function searchAddress() {
     return;
   }
 
+  // Новий пошук скасовує попередній таймер, щоб стара адреса не збереглася.
+  if (typeof cancelVacancyAutoSave === 'function') {
+    cancelVacancyAutoSave();
+  }
+
     if (searchButton.disabled) {
     return;
   }
@@ -1641,8 +1646,7 @@ async function searchAddress() {
     // тим самим обробником, який викликає зелена галочка.
     // Домашню позначку автоматично не зберігаємо.
     if (mode === 'vacancy') {
-      setStatus(message + ' Автоматично зберігаємо мітку...');
-      saveButton.click();
+      scheduleVacancyAutoSave();
       return;
     }
 
