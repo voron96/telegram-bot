@@ -154,7 +154,7 @@ async function searchAddress() {
 
     // Прибираємо скорочення типів вулиць.
     cleaned = cleaned.replace(
-      /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|пр\.?|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i,
+      /^(вулиця|вул\.?|улица|ул\.?|провулок|пров\.?|перехід|проспект|просп\.?|пр-т|бульвар|б-р|площа|пл\.?)\s*/i,
       ''
     );
 
@@ -194,7 +194,25 @@ async function searchAddress() {
 
   // Населений пункт може бути до або після адреси.
   // Без нього адресний пошук обмежується Києвом.
-  const localityNames = ['Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Петропавлівська Борщагівка','Софіївська Борщагівка','Чабани','Гатне','Крюківщина'];
+  const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина'];
+  // Населений пункт визначаємо лише як окремі слова.
+  // Наприклад, "Бориспільська" — це назва станції метро,
+  // а не згадка міста "Бориспіль".
+  const normalizedQueryTokens = normalize(query).split(' ').filter(Boolean);
+  const requestedLocality = localityNames.find(name => {
+    const localityTokens = normalize(name).split(' ').filter(Boolean);
+    if (!localityTokens.length || localityTokens.length > normalizedQueryTokens.length) {
+      return false;
+    }
+    return normalizedQueryTokens.some((_, index) =>
+      localityTokens.every((token, offset) =>
+        normalizedQueryTokens[index + offset] === token
+      )
+    );
+  }) || '';
+  if (requestedLocality) {
+    const escapedLocality = requestedLocality
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\  const localityNames = ['Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Петропавлівська Борщагівка','Софіївська Борщагівка','Чабани','Гатне','Крюківщина'];
   const requestedLocality = localityNames.find(name => normalize(query).includes(normalize(name))) || '';
   if (requestedLocality) {
     const localityIndex = query.toLocaleLowerCase('uk-UA').indexOf(requestedLocality.toLocaleLowerCase('uk-UA'));
@@ -202,6 +220,13 @@ async function searchAddress() {
       query = query.slice(0, localityIndex) + ' ' +
         query.slice(localityIndex + requestedLocality.length);
     }
+    query = query.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
+  }')
+      .replace(/\\s+/g, '\\s+');
+    query = query.replace(
+      new RegExp('(^|[^\\p{L}\\p{N}])' + escapedLocality + '(?=$|[^\\p{L}\\p{N}])', 'iu'),
+      '$1'
+    );
     query = query.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
   }
 
