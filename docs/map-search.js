@@ -1456,11 +1456,24 @@ async function searchAddress() {
 
   function isHousingComplexResult(item) {
     const type = getItemType(item);
-    const buildingCategory = /(?:building|residential|apartments|house)/iu.test(type);
-    const exactName = nameMatches(item.name, placeName) ||
-      nameMatches(item.label, placeName);
-    return buildingCategory && exactName &&
-      !isMetro(item) && !isSettlement(item) && !isStreet(item);
+    const rawName = normalize(item.name || '');
+    const rawLabel = normalize(item.label || '');
+    const housingName = rawName.replace(/^(?:жк|житловий комплекс)\\s+/u, '');
+    const labelHousingName = rawLabel.replace(/^.*?\\b(?:жк|житловий комплекс)\\s+/u, '');
+    const hasHousingType = /^(?:жк|житловий комплекс)\\s+/u.test(rawName);
+    const hasBuildingCategory = /(?:building|residential|apartments|house)/iu.test(type);
+    const exactComplexName =
+      nameMatches(housingName, placeName) ||
+      nameMatches(labelHousingName, placeName);
+    const looksLikeConstruction = /^(?:будівництво|будмайданчик|майданчик)/u.test(rawName);
+
+    // У Geoapify реальні ЖК часто мають result_type=amenity,
+    // тому категорія building не є обов'язковою. Але назва самого
+    // об'єкта мусить починатися з "ЖК", щоб не взяти ТРЦ, басейн
+    // чи сторонній об'єкт із такою самою частиною адреси.
+    return hasHousingType && exactComplexName && !looksLikeConstruction &&
+      (!isMetro(item) && !isSettlement(item) && !isStreet(item)) &&
+      (hasBuildingCategory || type.includes('amenity') || !type);
   }
 
   function findPOI(results) {
@@ -1855,7 +1868,7 @@ function findExactHouse(results, houseNumber) {
         if (selectedPlace) resultMessage = '🏥 Знайдено медичний заклад:';
       }
 
-      if (!selectedPlace) {
+      if (!selectedPlace && !explicitHousingComplex) {
         setStatus(isMallQuery
           ? '🛍️ Шукаємо торговий центр...'
           : 'Шукаємо торгові центри та інші об’єкти...');
@@ -1887,7 +1900,7 @@ function findExactHouse(results, houseNumber) {
 
       // Якщо це вулиця — шукаємо її.
 
-      if (!selectedPlace) {
+      if (!selectedPlace && !explicitHousingComplex) {
         setStatus('Шукаємо вулицю...');
 
         selectedPlace = findStreet(results);
@@ -1901,7 +1914,7 @@ function findExactHouse(results, houseNumber) {
       // який сервіс повернув без зрозумілої категорії.
       // Не приймаємо за нього вулиці та населені пункти.
 
-      if (!selectedPlace) {
+      if (!selectedPlace && !explicitHousingComplex) {
         selectedPlace = bestMatch(
           results,
           placeName,
