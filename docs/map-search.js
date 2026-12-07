@@ -1647,6 +1647,12 @@ async function searchAddress() {
   try {
     let selectedPlace = null;
     let resultMessage = '';
+    // Прапорець оголошений тут, бо використовується і всередині,
+    // і після гілки пошуку метро.
+    let knownMetro = false;
+    // Зберігаємо початкову назву вулиці для резервного словника:
+    // результати сторонніх провайдерів не повинні її змінювати.
+    const dictionaryStreetName = placeName;
 
     setStatus('Шукаємо місце...');
 
@@ -1730,7 +1736,7 @@ async function searchAddress() {
           !isMallQuery;
 
         if (dictionaryAllowed) {
-          selectedPlace = await searchKyivDictionaryFallback(placeName, requestedHouse);
+          selectedPlace = await searchKyivDictionaryFallback(dictionaryStreetName, requestedHouse);
           if (selectedPlace) {
             resultMessage = selectedPlace.message ||
               "📚 Знайдено адресу в резервній базі:";
@@ -1908,7 +1914,7 @@ async function searchAddress() {
         placeName = correctedMetroName;
       }
 
-      const knownMetro = Boolean(correctedMetroName);
+      knownMetro = Boolean(correctedMetroName);
 
       if (!explicitCity && !explicitStreet && (explicitMetro || knownMetro)) {
         setStatus('🚇 Шукаємо станцію метро...');
@@ -2051,7 +2057,7 @@ async function searchAddress() {
         !isMallQuery;
 
       if (dictionaryAllowed) {
-        selectedPlace = await searchKyivDictionaryFallback(placeName, "");
+        selectedPlace = await searchKyivDictionaryFallback(dictionaryStreetName, "");
         if (selectedPlace) {
           resultMessage = selectedPlace.message ||
             "📚 Знайдено вулицю в резервній базі:";
