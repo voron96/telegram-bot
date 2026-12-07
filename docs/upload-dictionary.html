@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Завантаження довідника Києва</title>
+<style>
+body{font-family:Arial,sans-serif;max-width:560px;margin:40px auto;padding:0 18px;color:#222}
+h2{font-size:22px}label{display:block;margin:18px 0 7px}
+input{box-sizing:border-box;width:100%;padding:12px;border:1px solid #bbb;border-radius:8px}
+button{margin-top:20px;padding:12px 18px;border:0;border-radius:8px;background:#16834a;color:#fff;font-weight:700}
+#status{margin-top:18px;white-space:pre-wrap;line-height:1.5}
+small{color:#666}
+</style>
+</head>
+<body>
+<h2>Завантаження адресного довідника Києва</h2>
+<p>Файл буде перевірений і збережений на Railway Volume. Чинні мітки та інші дані карти не змінюються.</p>
+<form id="uploadForm">
+<label for="password">Пароль адміністратора</label>
+<input id="password" type="password" autocomplete="current-password" required>
+<label for="file">Файл kyiv_dictionary.sqlite</label>
+<input id="file" type="file" accept=".sqlite,.db,application/vnd.sqlite3" required>
+<small>Очікуваний файл — приблизно 18 МБ.</small><br>
+<button id="submit" type="submit">Перевірити та завантажити базу</button>
+</form>
+<div id="status" role="status"></div>
+<script>
+const form=document.getElementById('uploadForm');
+const statusBox=document.getElementById('status');
+const button=document.getElementById('submit');
+form.addEventListener('submit',async function(event){
+ event.preventDefault();
+ const file=document.getElementById('file').files[0];
+ const password=document.getElementById('password').value;
+ if(!file){statusBox.textContent='Спочатку виберіть файл.';return;}
+ const data=new FormData();
+ data.append('password',password);
+ data.append('file',file,file.name);
+ button.disabled=true;
+ statusBox.textContent='Завантажуємо файл і перевіряємо SQLite...';
+ try{
+  const response=await fetch('https://telegram-bot-production-b3fe24ca.up.railway.app/api/kyiv-dictionary-upload',{method:'POST',body:data});
+  const result=await response.json();
+  if(!response.ok||!result.success)throw new Error(result.error||'Помилка завантаження');
+  statusBox.textContent='ГОТОВО\n'+result.message+'\nАдрес: '+result.addresses+'\nВулиць: '+result.streets+'\nРозмір: '+(result.bytes/1024/1024).toFixed(1)+' МБ';
+ }catch(error){statusBox.textContent='ПОМИЛКА: '+error.message;}
+ finally{button.disabled=false;}
+});
+</script>
+</body>
+</html>

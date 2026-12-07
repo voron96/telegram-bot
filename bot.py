@@ -963,6 +963,344 @@ async def map_geoapify_search(request):
         )
 
 
+
+
+# ================= РЕЗЕРВНИЙ ДОВІДНИК АДРЕС КИЄВА =================
+
+MAP_DICTIONARY_DB = "/data/kyiv_dictionary.sqlite"
+
+
+def normalize_dictionary_text(value):
+    value = str(value or "").lower().replace("ё", "е")
+    value = re.sub(r"[’'\u0060ʼ]", "", value)
+    value = re.sub(r"[-‐‑‒–—]", " ", value)
+    value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def dictionary_name_variants(value):
+    value = normalize_dictionary_text(value)
+    variants = {value}
+    prefixes = (
+        "вулиця ", "вул ", "улица ", "ул ", "проспект ", "просп ",
+        "пр т ", "бульвар ", "б р ", "провулок ", "пров ",
+        "площа ", "пл "
+    )
+    suffixes = (
+        " вулиця", " улица", " проспект", " просп", " провулок",
+        " пров", " бульвар", " б-р", " площа", " узвіз", " шосе",
+        " набережна"
+    )
+    for prefix in prefixes:
+        if value.startswith(prefix):
+            variants.add(value[len(prefix):].strip())
+    for suffix in suffixes:
+        if value.endswith(suffix):
+            variants.add(value[:-len(suffix)].strip())
+    return {item for item in variants if item}
+
+
+def dictionary_geometry_lines(geometry_json):
+    try:
+        geometries = json.loads(geometry_json or "[]")
+    except Exception:
+        return []
+    lines = []
+    for geometry in geometries:
+        if not isinstance(geometry, dict):
+            continue
+        kind = geometry.get("type")
+        coordinates = geometry.get("coordinates") or []
+        if kind == "LineString" and len(coordinates) >= 2:
+            lines.append(coordinates)
+        elif kind == "MultiLineString":
+            for line in coordinates:
+                if isinstance(line, list) and len(line) >= 2:
+                    lines.append(line)
+    return lines
+
+
+def dictionary_project_to_street(latitude, longitude, lines):
+    best = None
+    reference_lat = float(latitude)
+    scale_x = math.cos(math.radians(reference_lat))
+    target_x = float(longitude) * scale_x
+    target_y = reference_lat
+    for line in lines:
+        for index in range(len(line) - 1):
+            first, second = line[index], line[index + 1]
+            ax, ay = float(first[0]) * scale_x, float(first[1])
+            bx, by = float(second[0]) * scale_x, float(second[1])
+            dx, dy = bx - ax, by - ay
+            denominator = dx * dx + dy * dy
+            ratio = 0.0 if denominator == 0 else (
+                (target_x - ax) * dx + (target_y - ay) * dy
+            ) / denominator
+            ratio = max(0.0, min(1.0, ratio))
+            px, py = ax + ratio * dx, ay + ratio * dy
+            distance = (target_x - px) ** 2 + (target_y - py) ** 2
+            if best is None or distance < best[0]:
+                best = (distance, py, px / scale_x if scale_x else float(longitude))
+    return None if best is None else (best[1], best[2])
+
+
+def dictionary_street_midpoint(lines):
+    segments = []
+    total_length = 0.0
+    for line in lines:
+        for index in range(len(line) - 1):
+            first, second = line[index], line[index + 1]
+            lat_mid = (float(first[1]) + float(second[1])) / 2
+            dx = (float(second[0]) - float(first[0])) * math.cos(math.radians(lat_mid))
+            dy = float(second[1]) - float(first[1])
+            length = math.hypot(dx, dy)
+            if length > 0:
+                segments.append((first, second, length))
+                total_length += length
+    if not segments or total_length <= 0:
+        return None
+    target, traversed = total_length / 2, 0.0
+    for first, second, length in segments:
+        if traversed + length >= target:
+            ratio = (target - traversed) / length
+            return (
+                float(first[1]) + (float(second[1]) - float(first[1])) * ratio,
+                float(first[0]) + (float(second[0]) - float(first[0])) * ratio
+            )
+        traversed += length
+    return None
+
+
+def find_dictionary_street(db, query):
+    import difflib
+    query_variants = dictionary_name_variants(query)
+    rows = db.execute(
+        "SELECT street_id, alias FROM street_aliases"
+    ).fetchall()
+    exact_ids, scored = set(), {}
+    for row in rows:
+        alias_variants = dictionary_name_variants(row["alias"])
+        if query_variants.intersection(alias_variants):
+            exact_ids.add(int(row["street_id"]))
+            continue
+        score = max(
+            (
+                difflib.SequenceMatcher(None, q, a).ratio()
+                for q in query_variants for a in alias_variants
+            ),
+            default=0.0
+        )
+        street_id = int(row["street_id"])
+        if score > scored.get(street_id, 0):
+            scored[street_id] = score
+    if len(exact_ids) == 1:
+        return next(iter(exact_ids)), "exact"
+    if len(exact_ids) > 1:
+        return None, "ambiguous"
+    ranked = sorted(scored.items(), key=lambda item: item[1], reverse=True)
+    if not ranked or ranked[0][1] < 0.84:
+        return None, "not_found"
+    if len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 0.045:
+        return None, "ambiguous"
+    return ranked[0][0], "fuzzy"
+
+
+async def map_kyiv_dictionary_search(request):
+    try:
+        if not os.path.exists(MAP_DICTIONARY_DB):
+            return web.json_response(
+                {"success": False, "found": False, "error": "Довідник ще не завантажено"},
+                status=503
+            )
+        payload = await request.json()
+        street_query = str(payload.get("street", "")).strip()[:180]
+        house_query = str(payload.get("house", "")).strip()[:30]
+        if not street_query:
+            return web.json_response({"success": False, "found": False}, status=400)
+
+        with sqlite3.connect(MAP_DICTIONARY_DB) as connection:
+            connection.row_factory = sqlite3.Row
+            street_id, match_type = find_dictionary_street(connection, street_query)
+            if not street_id:
+                print("KYIV DICTIONARY STREET NOT RESOLVED:", street_query, match_type, flush=True)
+                return web.json_response({
+                    "success": True, "found": False, "reason": match_type
+                })
+
+            street = connection.execute("""
+                SELECT id, name, geometry_json FROM streets WHERE id = ?
+            """, (street_id,)).fetchone()
+            if not street:
+                return web.json_response({
+                    "success": True, "found": False, "reason": "street_record_missing"
+                })
+            lines = dictionary_geometry_lines(street["geometry_json"])
+            normalized_house = normalize_dictionary_text(house_query)
+
+            if house_query:
+                address = connection.execute("""
+                    SELECT latitude, longitude, house_number
+                    FROM addresses
+                    WHERE street_id = ? AND normalized_house_number = ?
+                    ORDER BY id LIMIT 1
+                """, (street_id, normalized_house)).fetchone()
+                if address:
+                    latitude, longitude = float(address["latitude"]), float(address["longitude"])
+                    exact = True
+                    label = street["name"] + ", " + str(address["house_number"])
+                    message = "📚 Знайдено точну адресу в резервній базі:"
+                else:
+                    if not lines:
+                        return web.json_response({
+                            "success": True, "found": False,
+                            "reason": "house_missing_and_no_street_geometry"
+                        })
+                    number_match = re.match(r"^(\d+)", normalized_house)
+                    if not number_match:
+                        return web.json_response({
+                            "success": True, "found": False,
+                            "reason": "house_number_not_numeric"
+                        })
+                    wanted_number = int(number_match.group(1))
+                    rows = connection.execute("""
+                        SELECT latitude, longitude, normalized_house_number
+                        FROM addresses
+                        WHERE street_id = ? AND house_number IS NOT NULL
+                    """, (street_id,)).fetchall()
+                    lower, upper = None, None
+                    for row in rows:
+                        found_number = re.match(
+                            r"^(\d+)", str(row["normalized_house_number"] or "")
+                        )
+                        if not found_number:
+                            continue
+                        numeric = int(found_number.group(1))
+                        if numeric < wanted_number and (lower is None or numeric > lower[0]):
+                            lower = (numeric, float(row["latitude"]), float(row["longitude"]))
+                        if numeric > wanted_number and (upper is None or numeric < upper[0]):
+                            upper = (numeric, float(row["latitude"]), float(row["longitude"]))
+                    if not lower or not upper:
+                        return web.json_response({
+                            "success": True, "found": False,
+                            "reason": "no_numbered_neighbors_for_estimate"
+                        })
+                    ratio = (wanted_number - lower[0]) / (upper[0] - lower[0])
+                    estimated_lat = lower[1] + (upper[1] - lower[1]) * ratio
+                    estimated_lon = lower[2] + (upper[2] - lower[2]) * ratio
+                    snapped = dictionary_project_to_street(estimated_lat, estimated_lon, lines)
+                    if not snapped:
+                        return web.json_response({
+                            "success": True, "found": False,
+                            "reason": "street_geometry_projection_failed"
+                        })
+                    latitude, longitude = snapped
+                    exact = False
+                    label = street["name"] + ", біля №" + house_query
+                    message = "📍 Точний будинок не знайдено; визначено орієнтовне місце на вулиці:"
+            else:
+                if not lines:
+                    return web.json_response({
+                        "success": True, "found": False, "reason": "street_geometry_missing"
+                    })
+                midpoint = dictionary_street_midpoint(lines)
+                if not midpoint:
+                    return web.json_response({
+                        "success": True, "found": False, "reason": "street_midpoint_failed"
+                    })
+                latitude, longitude = midpoint
+                exact = True
+                label = street["name"]
+                message = "📚 Знайдено вулицю в резервній базі:"
+
+        return web.json_response({
+            "success": True,
+            "found": True,
+            "result": {
+                "lat": latitude, "lon": longitude,
+                "name": street["name"], "street": street["name"],
+                "housenumber": house_query, "label": label,
+                "source": "kyiv_dictionary",
+                "resultType": "dictionary_address" if house_query else "dictionary_street",
+                "exact": exact, "message": message
+            }
+        })
+    except Exception as error:
+        print("KYIV DICTIONARY SEARCH ERROR:", repr(error), flush=True)
+        return web.json_response(
+            {"success": False, "found": False, "error": "Помилка резервного пошуку"},
+            status=500
+        )
+
+
+async def upload_kyiv_dictionary(request):
+    temp_path = MAP_DICTIONARY_DB + ".upload"
+    try:
+        reader = await request.multipart()
+        password_field = await reader.next()
+        if not password_field or password_field.name != "password":
+            return web.json_response({"error": "Не передано пароль"}, status=400)
+        entered_password = (await password_field.text()).strip()
+        saved_password = os.getenv("MAP_ADMIN_PASSWORD", "")
+        if not saved_password or not hmac.compare_digest(entered_password, saved_password):
+            return web.json_response({"error": "Неправильний пароль"}, status=403)
+
+        file_field = await reader.next()
+        if not file_field or file_field.name != "file":
+            return web.json_response({"error": "Не вибрано файл бази"}, status=400)
+
+        os.makedirs("/data", exist_ok=True)
+        total_size = 0
+        with open(temp_path, "wb") as output:
+            while True:
+                chunk = await file_field.read_chunk(1024 * 1024)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                if total_size > 35 * 1024 * 1024:
+                    raise ValueError("Файл перевищує дозволені 35 МБ")
+                output.write(chunk)
+
+        with sqlite3.connect(temp_path) as check_db:
+            if check_db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("SQLite перевірку цілісності не пройшла")
+            tables = {
+                row[0] for row in check_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if not {"metadata", "streets", "street_aliases", "addresses"}.issubset(tables):
+                raise ValueError("У файлі немає потрібних таблиць довідника")
+            metadata = dict(check_db.execute(
+                "SELECT key, value FROM metadata"
+            ).fetchall())
+            if "Kyiv city administrative boundary only" not in metadata.get("scope", ""):
+                raise ValueError("Це не база меж міста Києва")
+            address_count = check_db.execute("SELECT COUNT(*) FROM addresses").fetchone()[0]
+            street_count = check_db.execute("SELECT COUNT(*) FROM streets").fetchone()[0]
+            if address_count < 10000 or street_count < 500:
+                raise ValueError("У базі недостатньо адрес або вулиць")
+
+        os.replace(temp_path, MAP_DICTIONARY_DB)
+        print("KYIV DICTIONARY UPLOADED:", {
+            "bytes": total_size, "addresses": address_count, "streets": street_count
+        }, flush=True)
+        return web.json_response({
+            "success": True, "bytes": total_size,
+            "addresses": address_count, "streets": street_count,
+            "message": "Базу перевірено та збережено на Railway Volume."
+        })
+    except ValueError as error:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        return web.json_response({"error": str(error)}, status=400)
+    except Exception as error:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        print("KYIV DICTIONARY UPLOAD ERROR:", repr(error), flush=True)
+        return web.json_response({"error": "Не вдалося завантажити базу"}, status=500)
+
+
+
 # Журнал пошуку карти — записи відображаються в Railway Logs.
 async def map_search_log(request):
     try:
@@ -2179,6 +2517,26 @@ async def start_map_server():
     app.router.add_route(
         "OPTIONS",
         "/api/geoapify-search",
+        map_options
+    )
+
+    # Резервний адресний довідник Києва
+    app.router.add_post(
+        "/api/kyiv-dictionary-search",
+        map_kyiv_dictionary_search
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/kyiv-dictionary-search",
+        map_options
+    )
+    app.router.add_post(
+        "/api/kyiv-dictionary-upload",
+        upload_kyiv_dictionary
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/kyiv-dictionary-upload",
         map_options
     )
 

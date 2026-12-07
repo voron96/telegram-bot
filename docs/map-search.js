@@ -1532,7 +1532,55 @@ async function searchAddress() {
   // 14. ПОШУК БУДИНКУ
   // --------------------------------------------------
 
-function findExactHouse(results, houseNumber) {
+
+
+  // Резервний довідник викликається лише після невдачі основного пошуку.
+  async function searchKyivDictionaryFallback(street, house) {
+    setStatus("Перевіряємо резервний адресний довідник Києва...");
+    try {
+      const response = await fetch(
+        MAP_API_URL + "/api/kyiv-dictionary-search",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            street: String(street || ""),
+            house: String(house || "")
+          })
+        }
+      );
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        sendSearchLog("dictionary_fallback_unavailable", {
+          status: response.status,
+          error: data.error || ""
+        });
+        return null;
+      }
+      if (!data.found || !data.result) {
+        sendSearchLog("dictionary_fallback_not_found", {
+          street, house, reason: data.reason || ""
+        });
+        return null;
+      }
+      sendSearchLog("dictionary_fallback_found", {
+        street: data.result.street,
+        house,
+        exact: data.result.exact,
+        lat: data.result.lat,
+        lon: data.result.lon
+      });
+      return data.result;
+    } catch (error) {
+      sendSearchLog("dictionary_fallback_error", {
+        message: String(error && error.message || error).slice(0, 250)
+      });
+      return null;
+    }
+  }
+
+
+  function findExactHouse(results, houseNumber) {
   const wantedNumber = String(houseNumber)
     .toLowerCase()
     .trim();
@@ -1671,14 +1719,32 @@ function findExactHouse(results, houseNumber) {
       if (selectedPlace) {
         resultMessage = '✅ Знайдено точну адресу:';
       } else {
-        // Якщо вказано номер будинку, не можна підставляти
-        // вулицю або сусідній будинок замість точної адреси.
-        setStatus(
-          '❌ Точний будинок №' + requestedHouse +
-          ' не знайдено. Іншу адресу не підставляємо. ' +
-          'Мітку не збережено. Перевірте номер або назву вулиці.'
-        );
-        return;
+        const dictionaryLocality = normalize(requestedLocality || "Київ");
+        const dictionaryAllowed =
+          !explicitCity &&
+          (!requestedLocality || ["київ", "kyiv", "kiev", "киев"].includes(dictionaryLocality)) &&
+          !explicitHousingComplex &&
+          !explicitHealthcare &&
+          !requestedHealthcare &&
+          !requestedMall &&
+          !isMallQuery;
+
+        if (dictionaryAllowed) {
+          selectedPlace = await searchKyivDictionaryFallback(placeName, requestedHouse);
+          if (selectedPlace) {
+            resultMessage = selectedPlace.message ||
+              "📚 Знайдено адресу в резервній базі:";
+          }
+        }
+
+        if (!selectedPlace) {
+          setStatus(
+            "❌ Точний будинок №" + requestedHouse +
+            " не знайдено в основному пошуку та резервній базі. " +
+            "Мітку не збережено. Перевірте номер або назву вулиці."
+          );
+          return;
+        }
       }
 
     } else {
@@ -1970,6 +2036,28 @@ function findExactHouse(results, houseNumber) {
     // ------------------------------------------------
     // 17. РЕЗУЛЬТАТ
     // ------------------------------------------------
+
+    if (!selectedPlace) {
+      const dictionaryLocality = normalize(requestedLocality || "Київ");
+      const dictionaryAllowed =
+        !explicitCity &&
+        (!requestedLocality || ["київ", "kyiv", "kiev", "киев"].includes(dictionaryLocality)) &&
+        !explicitMetro &&
+        !knownMetro &&
+        !explicitHousingComplex &&
+        !explicitHealthcare &&
+        !requestedHealthcare &&
+        !requestedMall &&
+        !isMallQuery;
+
+      if (dictionaryAllowed) {
+        selectedPlace = await searchKyivDictionaryFallback(placeName, "");
+        if (selectedPlace) {
+          resultMessage = selectedPlace.message ||
+            "📚 Знайдено вулицю в резервній базі:";
+        }
+      }
+    }
 
     if (!selectedPlace) {
       sendSearchLog('search_not_found', {
