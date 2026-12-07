@@ -50,7 +50,6 @@ function initializeMapSearch() {
     return /(?:охматдит|охмадит|ахматдит|дитяча лікарня|лікарня|госпіталь|hospital|clinic)/iu.test(normalizeSearchIntent(value));
   }
 
-async function searchAddress() {
 // ==================================================
 // 9. УНІВЕРСАЛЬНИЙ ПОШУК МІСЦЬ
 // МЕТРО, МІСТА, СЕЛА, ВУЛИЦІ, БУДИНКИ,
