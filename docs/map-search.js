@@ -1636,10 +1636,10 @@ async function searchAddress() {
         [item.lat, item.lon],
         {
           radius: 11,
-          color: '#15803d',
+          color: '#ca8a04',
           weight: 3,
           opacity: 1,
-          fillColor: '#22c55e',
+          fillColor: '#facc15',
           fillOpacity: 0.28,
           interactive: true
         }
