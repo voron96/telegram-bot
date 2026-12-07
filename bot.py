@@ -169,7 +169,8 @@ def init_map_db():
                 message_id INTEGER NOT NULL,
                 text TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
-                button_message_id INTEGER
+                button_message_id INTEGER,
+                message_timestamp REAL
             )
         """)
 
@@ -210,6 +211,12 @@ def init_map_db():
             db.execute("""
                 ALTER TABLE pending_map_requests
                 ADD COLUMN button_message_id INTEGER
+            """)
+
+        if "message_timestamp" not in pending_columns:
+            db.execute("""
+                ALTER TABLE pending_map_requests
+                ADD COLUMN message_timestamp REAL
             """)
 
     print("БАЗА ДАНИХ КАРТИ ГОТОВА ✅")
@@ -353,8 +360,8 @@ async def add_pin_button(update, context):
             db.execute("""
                 INSERT INTO pending_map_requests
                 (request_id, user_id, chat_id, message_id, text,
-                 expires_at, button_message_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                 expires_at, button_message_id, message_timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 request_id,
                 user.id,
@@ -362,7 +369,8 @@ async def add_pin_button(update, context):
                 msg.message_id,
                 message_text,
                 expires,
-                sent.message_id
+                sent.message_id,
+                msg.date.timestamp()
             ))
 
         # Якщо користувач не відкриє карту або не підтвердить мітку,
@@ -720,10 +728,24 @@ async def check_map_request_access(request):
         except Exception as error:
             print("MAP ADDRESS DETECTION ERROR:", error)
 
+        message_timestamp = row["message_timestamp"]
+        if message_timestamp is None:
+            # Сумісність із запитами, створеними до оновлення БД.
+            message_timestamp = datetime.utcnow().timestamp()
+
+        auto_save_at = float(message_timestamp) + 45
+
+        print("MAP AUTO SAVE DEADLINE:", {
+            "request_id": request_id,
+            "message_timestamp": float(message_timestamp),
+            "auto_save_at": auto_save_at
+        })
+
         return web.json_response({
             "success": True,
             "can_edit": True,
-            "search_address": search_address
+            "search_address": search_address,
+            "auto_save_at": auto_save_at
         })
 
     except Exception as error:
