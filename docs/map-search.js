@@ -450,7 +450,7 @@ async function searchAddress() {
       const data = await fetchSearchProvider(
         endpoint + params.toString(),
         'kyiv_gis_addresses',
-        { timeoutMs: 5500 }
+        { timeoutMs: 12000 }
       );
 
       if (!data.error && Array.isArray(data.features)) {
@@ -518,7 +518,7 @@ async function searchAddress() {
     const streetData = await fetchSearchProvider(
       streetEndpoint + streetParams.toString(),
       'kyiv_gis_streets',
-      { timeoutMs: 5500 }
+      { timeoutMs: 12000 }
     );
 
     if (!streetData.error && Array.isArray(streetData.features)) {
@@ -773,8 +773,9 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v23';
-  const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+  // Нова версія очищує старі результати, збережені під час збоїв GIS.
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v24';
+  const CACHE_TTL = 6 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
   // Інакше старі порожні відповіді v3 могли залишитися в Map
@@ -834,6 +835,7 @@ async function searchAddress() {
     const isHousingComplexRequest = explicitHousingComplex ||
       isHousingComplexSearchText(searchText);
     let allResults = [];
+    let shouldCacheResults = true;
 
     if (isMetroQuery || isMallRequest || isSettlementRequest ||
         isHealthcareRequest || isHousingComplexRequest) {
@@ -1027,6 +1029,13 @@ async function searchAddress() {
         mergedCount: allResults.length,
         strategy: 'parallel_merge'
       });
+
+      // Якщо міський GIS не відповів або не повернув даних,
+      // не зберігаємо загальні результати Geoapify як відповідь на адресу.
+      // Інакше наступні пошуки повторно отримують застарілі/сторонні місця.
+      if (kyivGisCount === 0) {
+        shouldCacheResults = false;
+      }
     }
 
     const uniqueResults = [];
@@ -1052,7 +1061,7 @@ async function searchAddress() {
 
     // Порожній масив не кешуємо, щоб тимчасовий збій GIS/API
     // не блокував наступні спроби пошуку.
-    if (uniqueResults.length) {
+    if (uniqueResults.length && shouldCacheResults) {
       cache.set(cacheKey, { time: Date.now(), results: uniqueResults });
 
       while (cache.size > 150) {
