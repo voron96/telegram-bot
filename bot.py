@@ -1646,9 +1646,16 @@ async def find_location_in_announcement(text):
         "за", "для", "через", "після",
         "перед", "біля", "поруч",
         "вантажник", "вантажники", "вантажника", "вантажників",
-        "вантажником", "фрукти", "овочі", "ящик", "ящики",
-        "мішок", "мішки", "роботи", "робота", "година", "години",
-        "екіпаж", "день"
+        "вантажником", "вантажниця", "вантажниці",
+        "грузчик", "грузчика", "грузчики", "грузчиков",
+        "фрукт", "фрукти", "фруктів", "овоч", "овочі", "овочів",
+        "ящик", "ящики", "ящика", "ящиків",
+        "мішок", "мішки", "мішка", "мішків",
+        "роботи", "робота", "робіт", "година", "години", "годин",
+        "час", "часа", "часов", "кг", "кілограм", "кілограмів",
+        "екіпаж", "день", "людина", "людини", "людей",
+        "человек", "человека", "человекa", "буде", "будуть",
+        "будет", "будут", "потрібно", "нужно", "на завтра"
     }
 
     for line in lines:
@@ -1713,16 +1720,41 @@ async def find_location_in_announcement(text):
                 street_name = match.group(1).strip()
                 house_number = match.group(2).strip()
 
-                if norm(street_name) in forbidden:
+                street_words = norm(street_name).split()
+                if not street_words or any(part in forbidden for part in street_words):
                     continue
-                    
-                # Діапазон чисел (наприклад, 2-3) не є номером будинку.
-                # Не сприймаємо вік (18+), вагу/кількість (10-15)
-                # та тривалість робіт (2-3 години) як номер будинку.
+
+                # Без явного типу вулиці не приймаємо випадкове
+                # одиночне слово перед числом як адресу.
+                # Виняток — типові назви вулиць на -ська/-цька тощо.
+                before_name = prepared[max(0, match.start() - 24):match.start()]
+                has_street_prefix = bool(re.search(
+                    r"(?:^|\\W)" + street_prefix + r"\\s*$",
+                    before_name,
+                    re.IGNORECASE
+                ))
+                street_suffix = re.search(
+                    r"(?:івська|ївська|инська|інська|ська|цька|зька|"
+                    r"ова|єва|ева|ина|іна|ів|їв)$",
+                    norm(street_name)
+                )
+                if len(street_words) == 1 and not has_street_prefix and not street_suffix:
+                    continue
+
+                # Діапазони, вік, вагу, кількість і тривалість
+                # не можна трактувати як номер будинку.
                 tail_after_number = prepared[match.end(2):]
-                if re.match(r"\s*\+", tail_after_number):
+                if re.match(r"\\s*\\+", tail_after_number):
                     continue
-                if re.match(r"\s*[-–—]\s*\d", tail_after_number):
+                if re.match(r"\\s*[-–—]\\s*\\d", tail_after_number):
+                    continue
+                if re.match(
+                    r"\\s*(?:кг|гк|грн|годин\\w*|час\\w*|"
+                    r"людин\\w*|осіб|чол\\w*|человек\\w*|"
+                    r"ящик\\w*|мішк\\w*|кілограм\\w*)\\b",
+                    tail_after_number,
+                    re.IGNORECASE
+                ):
                     continue
 
                 if re.fullmatch(
