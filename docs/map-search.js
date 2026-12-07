@@ -507,14 +507,16 @@ async function searchAddress() {
   // 4. GEOAPIFY — резервний пошук через Railway
   // --------------------------------------------------
 
-  async function searchGeoapify(searchText) {
+  async function searchGeoapify(searchText, structured = null) {
     const response = await fetchSearchProvider(
       MAP_API_URL + '/api/geoapify-search',
       'geoapify',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: searchText }),
+        body: JSON.stringify(structured
+          ? { query: searchText, ...structured }
+          : { query: searchText }),
         timeoutMs: 9000
       }
     );
@@ -712,7 +714,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v12';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v13';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -779,7 +781,25 @@ async function searchAddress() {
         reason
       });
       try {
-        if (requestedMall === 'Respublika Park') {
+        if (isMetroQuery) {
+          // Для метро використовуємо структурований пошук за назвою об'єкта.
+          // Вільний текст "станція метро X" часто повертає інші станції.
+          const stationName = String(searchText)
+            .replace(/^(станція метро|станция метро|метро)\\s*/i, '')
+            .replace(/,\\s*київ\\s*$/i, '')
+            .trim();
+          allResults = await searchGeoapify(searchText, {
+            name: stationName,
+            city: 'Kyiv',
+            country: 'Ukraine',
+            type: 'amenity'
+          });
+          // Якщо структурний пошук тимчасово не дав відповіді,
+          // залишаємо резервний вільний запит.
+          if (!allResults.length) {
+            allResults = await searchGeoapify(searchText);
+          }
+        } else if (requestedMall === 'Respublika Park') {
           // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
           // Офіційна адреса ТРЦ: Кільцева дорога, 1, Київ.
           const mallQueries = [
