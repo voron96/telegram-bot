@@ -764,7 +764,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v19';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v20';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -1458,9 +1458,11 @@ async function searchAddress() {
     const type = getItemType(item);
     const rawName = normalize(item.name || '');
     const rawLabel = normalize(item.label || '');
-    const housingName = rawName.replace(/^(?:жк|житловий комплекс)\\s+/u, '');
-    const labelHousingName = rawLabel.replace(/^.*?\\b(?:жк|житловий комплекс)\\s+/u, '');
-    const hasHousingType = /^(?:жк|житловий комплекс)\\s+/u.test(rawName);
+    const nameMatch = rawName.match(/^(?:жк|житловий комплекс)\s+(.+)$/u);
+    const labelMatch = rawLabel.match(/(?:^|\s)(?:жк|житловий комплекс)\s+(.+)$/u);
+    const housingName = nameMatch ? nameMatch[1] : '';
+    const labelHousingName = labelMatch ? labelMatch[1] : '';
+    const hasHousingType = Boolean(nameMatch);
     const hasBuildingCategory = /(?:building|residential|apartments|house)/iu.test(type);
     const exactComplexName =
       nameMatches(housingName, placeName) ||
@@ -1586,9 +1588,11 @@ function findExactHouse(results, houseNumber) {
       ? placeName + ', Україна'
       : requestedHouse
         ? placeName + ' ' + requestedHouse + ', ' + searchLocality
-        : metroIntent
-          ? 'станція метро ' + placeName + ', ' + searchLocality
-          : placeName + ', ' + searchLocality;
+        : explicitHousingComplex
+          ? 'ЖК ' + placeName + ', ' + searchLocality
+          : metroIntent
+            ? 'станція метро ' + placeName + ', ' + searchLocality
+            : placeName + ', ' + searchLocality;
 
     let results = await searchAll(scopedQuery);
 
