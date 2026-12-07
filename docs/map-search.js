@@ -931,7 +931,7 @@ async function searchAddress() {
 
           const isExactRespublikaPark = function(item) {
             const candidateName = normalize(item.name || '')
-              .replace(/^(?:трц|тц)\\s+/u, '');
+              .replace(/^(?:трц|тц)\s+/u, '');
             return candidateName === 'республіка парк' ||
               candidateName === 'respublika park';
           };
@@ -1898,7 +1898,7 @@ function findExactHouse(results, houseNumber) {
             // тому звичайний nameMatches з латинським alias не підходить.
             selectedPlace = results.find(function(item) {
               const name = normalize(item.name || '')
-                .replace(/^(?:трц|тц)\\s+/u, '');
+                .replace(/^(?:трц|тц)\s+/u, '');
               return (name === 'республіка парк' || name === 'respublika park') &&
                 !isMetro(item) && !isSettlement(item) && !isStreet(item);
             }) || null;
