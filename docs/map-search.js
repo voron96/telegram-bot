@@ -372,7 +372,7 @@ async function searchAddress() {
       const data = await fetchSearchProvider(
         endpoint + params.toString(),
         'kyiv_gis_addresses',
-        { timeoutMs: 1600 }
+        { timeoutMs: 5500 }
       );
 
       if (!data.error && Array.isArray(data.features)) {
@@ -440,7 +440,7 @@ async function searchAddress() {
     const streetData = await fetchSearchProvider(
       streetEndpoint + streetParams.toString(),
       'kyiv_gis_streets',
-      { timeoutMs: 1600 }
+      { timeoutMs: 5500 }
     );
 
     if (!streetData.error && Array.isArray(streetData.features)) {
@@ -496,7 +496,7 @@ async function searchAddress() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: searchText }),
-        timeoutMs: 3500
+        timeoutMs: 9000
       }
     );
 
@@ -693,7 +693,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v7';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v8';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -1234,7 +1234,7 @@ function findExactHouse(results, houseNumber) {
     // Для вакансії карта сама підтверджує знайдений результат
     // тим самим обробником, який викликає зелена галочка.
     // Домашню позначку автоматично не зберігаємо.
-    if (mode === 'vacancy' && selectedPlace) {
+    if (mode === 'vacancy') {
       setStatus(message + ' Автоматично зберігаємо мітку...');
       saveButton.click();
       return;
@@ -1273,7 +1273,26 @@ function findExactHouse(results, houseNumber) {
       const city = normalize(item.city);
       const suburb = normalize(item.suburb);
       const wanted = normalize(searchLocality);
-      // Не враховуємо county/область: Боярка не є Києвом.
+
+      // Geoapify іноді повертає назву столиці латиницею,
+      // навіть коли запит і мова відповіді українські.
+      const kyivNames = ['київ', 'kyiv', 'kiev', 'киев'];
+      if (kyivNames.includes(wanted)) {
+        if (kyivNames.includes(city) || kyivNames.includes(suburb)) {
+          return true;
+        }
+
+        // Якщо провайдер не заповнив city, перевіряємо координати
+        // в межах міста Києва, а не відкидаємо коректну адресу.
+        const lat = Number(item.lat);
+        const lon = Number(item.lon);
+        return Number.isFinite(lat) && Number.isFinite(lon) &&
+          lat >= 50.20 && lat <= 50.65 &&
+          lon >= 30.20 && lon <= 30.90;
+      }
+
+      // Для інших населених пунктів залишаємо точну перевірку,
+      // щоб не приймати сусідні міста Київської області.
       return city === wanted || suburb === wanted;
     }
     const beforeLocalityFilter = results.length;
