@@ -218,6 +218,10 @@ def init_map_db():
                 ALTER TABLE pending_map_requests
                 ADD COLUMN message_timestamp REAL
             """)
+        pending_columns = [row[1] for row in db.execute("PRAGMA table_info(pending_map_requests)").fetchall()]
+        for column, sql_type in (("search_address","TEXT"),("latitude","REAL"),("longitude","REAL"),("label","TEXT"),("auto_save_at","REAL")):
+            if column not in pending_columns:
+                db.execute(f"ALTER TABLE pending_map_requests ADD COLUMN {column} {sql_type}")
 
     print("БАЗА ДАНИХ КАРТИ ГОТОВА ✅")
     
@@ -284,18 +288,84 @@ async def cleanup_expired_map_requests(app):
 
 # ================= АВТОМАТИЧНИЙ ПОШУК ВАКАНСІЇ =================
 
-async def auto_detect_vacancy_location(
-    request_id,
-    chat_id,
-    message_id
-):
-    # Старий незалежний пошук координат вимкнено.
-    # Адресу має шукати сама карта через поле «Знайти».
-    print(
-        "AUTO LOCATION: старий пошук вимкнено; "
-        "очікуємо обробку через Mini App"
-    )
-    return
+async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None):
+    """Фоново знаходить координати вакансії до відкриття Mini App."""
+    try:
+        with sqlite3.connect(MAP_DB) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT text, message_timestamp FROM pending_map_requests WHERE request_id = ?", (request_id,)).fetchone()
+        if not row:
+            return
+        queries = await find_location_in_announcement(row["text"])
+        search_address = queries[0] if queries else ""
+        if not search_address:
+            print("AUTO LOCATION: адресу не розпізнано", request_id, flush=True)
+            return
+
+        house_match = re.search(r"\s(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*,?\s*Київ$", search_address, re.IGNORECASE)
+        street_query = re.sub(r"\s+\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?\s*,?\s*Київ$", "", search_address, flags=re.IGNORECASE).strip()
+        latitude = longitude = None
+        label = search_address
+
+        # Використовуємо той самий локальний довідник, що й карта.
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                async with session.post(
+                    f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
+                    json={"street": street_query, "house": house_match.group(1) if house_match else ""}
+                ) as response:
+                    data = await response.json()
+                    result = data.get("result") or {}
+                    if data.get("found"):
+                        latitude, longitude = float(result["lat"]), float(result["lon"])
+                        label = str(result.get("label") or search_address)
+        except Exception as error:
+            print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
+
+        # Резервний пошук через Geoapify, ключ залишається на сервері.
+        if latitude is None or longitude is None:
+            api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
+            if api_key:
+                params = {"text": search_address, "format": "json", "lang": "uk",
+                          "filter": "countrycode:ua", "bias": "proximity:30.5234,50.4501",
+                          "limit": "20", "apiKey": api_key}
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                    async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
+                        if response.status == 200:
+                            data = await response.json()
+                            for item in data.get("results") or []:
+                                lat, lon = float(item.get("lat") or 0), float(item.get("lon") or 0)
+                                if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
+                                    continue
+                                if house_match:
+                                    if str(item.get("housenumber") or "").lower() != house_match.group(1).lower():
+                                        continue
+                                    if street_query.lower() not in str(item.get("street") or "").lower():
+                                        continue
+                                latitude, longitude = lat, lon
+                                label = str(item.get("formatted") or search_address)
+                                break
+
+        if latitude is None or longitude is None:
+            with sqlite3.connect(MAP_DB) as db:
+                db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
+            print("AUTO LOCATION: координати поки не знайдено", request_id, search_address, flush=True)
+            return
+        if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
+            print("AUTO LOCATION: координати поза Києвом та областю", flush=True)
+            return
+
+        auto_save_at = float(row["message_timestamp"] or datetime.utcnow().timestamp()) + 60
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute("""
+                UPDATE pending_map_requests
+                SET search_address = ?, latitude = ?, longitude = ?, label = ?, auto_save_at = ?
+                WHERE request_id = ?
+            """, (search_address, latitude, longitude, label, auto_save_at, request_id))
+        print("AUTO LOCATION READY:", {"request_id": request_id, "address": search_address,
+              "lat": latitude, "lon": longitude, "auto_save_at": auto_save_at}, flush=True)
+    except Exception as error:
+        print("AUTO LOCATION ERROR:", request_id, repr(error), flush=True)
 
 
 
@@ -341,7 +411,7 @@ async def add_pin_button(update, context):
 
         keyboard = InlineKeyboardMarkup([[
             InlineKeyboardButton(
-                "📍 Розмістити оголошення на карті",
+                "📍 Додати мітку",
                 url=app_url
             )
         ]])
@@ -354,24 +424,17 @@ async def add_pin_button(update, context):
             disable_notification=True
         )
 
-        # Зберігаємо запит, щоб Mini App перевірила автора
-        # і дозволила йому підтвердити мітку на самій карті.
+        auto_save_at = msg.date.timestamp() + 60
         with sqlite3.connect(MAP_DB) as db:
             db.execute("""
                 INSERT INTO pending_map_requests
-                (request_id, user_id, chat_id, message_id, text,
-                 expires_at, button_message_id, message_timestamp)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                request_id,
-                user.id,
-                msg.chat_id,
-                msg.message_id,
-                message_text,
-                expires,
-                sent.message_id,
-                msg.date.timestamp()
-            ))
+                (request_id, user_id, chat_id, message_id, text, expires_at,
+                 button_message_id, message_timestamp, auto_save_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (request_id, user.id, msg.chat_id, msg.message_id,
+                  message_text, expires, sent.message_id, msg.date.timestamp(),
+                  auto_save_at))
+        create_background_task(auto_detect_vacancy_location(request_id, msg.chat_id, msg.message_id))
 
         # Кнопка та запит мають діяти всі 50 хвилин.
         # Достроковий таймер на 5 хвилин тут не запускаємо.
@@ -700,33 +763,14 @@ async def check_map_request_access(request):
                 "can_edit": False
             })
 
-        # Розпізнаємо адресу з оригінального оголошення
-        search_address = ""
-
-        try:
-            detected = await find_location_in_announcement(
-                row["text"]
-            )
-
-            if isinstance(detected, list) and detected:
-                search_address = detected[0].strip()
-            elif isinstance(detected, str) and detected.strip():
-                search_address = detected.strip()
-
-            print(
-                "MAP SEARCH ADDRESS:",
-                search_address or "АДРЕСУ НЕ ЗНАЙДЕНО"
-            )
-
-        except Exception as error:
-            print("MAP ADDRESS DETECTION ERROR:", error)
-
+        # Координати вже готуються фоновим завданням після публікації.
+        search_address = row["search_address"] or ""
         message_timestamp = row["message_timestamp"]
         if message_timestamp is None:
             # Сумісність із запитами, створеними до оновлення БД.
             message_timestamp = datetime.utcnow().timestamp()
 
-        auto_save_at = float(message_timestamp) + 45
+        auto_save_at = float(row["auto_save_at"] or (float(message_timestamp) + 60))
 
         print("MAP AUTO SAVE DEADLINE:", {
             "request_id": request_id,
@@ -738,6 +782,10 @@ async def check_map_request_access(request):
             "success": True,
             "can_edit": True,
             "search_address": search_address,
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "label": row["label"] or "",
+            "coordinates_ready": row["latitude"] is not None and row["longitude"] is not None,
             "auto_save_at": auto_save_at
         })
 
@@ -2597,6 +2645,60 @@ async def expire_vacancy_buttons(app):
         await asyncio.sleep(60)
 
 
+async def auto_save_pending_vacancy_markers(app):
+    """Автоматично створює мітки через 60 секунд, навіть без натискання кнопки."""
+    while True:
+        try:
+            now = datetime.utcnow()
+            with sqlite3.connect(MAP_DB) as db:
+                db.row_factory = sqlite3.Row
+                rows = db.execute("""
+                    SELECT * FROM pending_map_requests
+                    WHERE auto_save_at IS NOT NULL AND auto_save_at <= ?
+                      AND latitude IS NOT NULL AND longitude IS NOT NULL
+                      AND expires_at > ?
+                    ORDER BY auto_save_at LIMIT 50
+                """, (now.timestamp(), now.isoformat())).fetchall()
+            for row in rows:
+                marker_id = None
+                try:
+                    with sqlite3.connect(MAP_DB, timeout=10) as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        exists = db.execute("SELECT 1 FROM pending_map_requests WHERE request_id = ?", (row["request_id"],)).fetchone()
+                        if not exists:
+                            db.rollback()
+                            continue
+                        created = datetime.utcnow()
+                        cursor = db.execute("""
+                            INSERT INTO vacancy_markers
+                            (user_id, chat_id, message_id, text, latitude, longitude,
+                             label, created_at, expires_at, button_message_id, is_closed)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                        """, (row["user_id"], row["chat_id"], row["message_id"], row["text"],
+                              row["latitude"], row["longitude"], row["label"] or row["search_address"] or "Місце вакансії",
+                              created.isoformat(), (created + timedelta(hours=12)).isoformat(),
+                              row["button_message_id"]))
+                        marker_id = cursor.lastrowid
+                        db.execute("DELETE FROM pending_map_requests WHERE request_id = ?", (row["request_id"],))
+                        db.commit()
+                    if marker_id and row["button_message_id"]:
+                        keyboard = InlineKeyboardMarkup([[
+                            InlineKeyboardButton("🗺 Переглянути оголошення на карті",
+                                url=f"https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{marker_id}")
+                        ]])
+                        try:
+                            await app.bot.edit_message_reply_markup(chat_id=row["chat_id"],
+                                message_id=row["button_message_id"], reply_markup=keyboard)
+                        except Exception as error:
+                            print("AUTO MAP BUTTON UPDATE ERROR:", repr(error), flush=True)
+                    print("AUTO VACANCY MARKER SAVED:", {"request_id": row["request_id"], "marker_id": marker_id}, flush=True)
+                except Exception as error:
+                    print("AUTO VACANCY MARKER SAVE ERROR:", row["request_id"], repr(error), flush=True)
+        except Exception as error:
+            print("AUTO VACANCY MARKER WORKER ERROR:", repr(error), flush=True)
+        await asyncio.sleep(1)
+
+
 async def post_init(app):
     global map_runner, map_bot
 
@@ -2609,6 +2711,7 @@ async def post_init(app):
     create_background_task(daily_scheduler(app))
     create_background_task(expire_vacancy_buttons(app))
     create_background_task(cleanup_expired_map_requests(app))
+    create_background_task(auto_save_pending_vacancy_markers(app))
 
 
 # ================= ОГОЛОШЕННЯ КАРТИ =================
