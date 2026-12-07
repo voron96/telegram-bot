@@ -1969,8 +1969,27 @@ async def find_location_in_announcement(text):
         "Чабани", "Крюківщина", "Софіївська Борщагівка",
         "Петропавлівська Борщагівка", "Білогородка",
         "Вишгород", "Боярка", "Гатне", "Хотів",
-        "Погреби", "Щасливе", "Калинівка", "Макарів"
+        "Погреби", "Щасливе", "Калинівка", "Макарів",
+        "Корчувате"
     ]
+
+    # Назви вулиць беремо з того самого київського словника,
+    # який використовує пошук карти. Це дозволяє розпізнавати
+    # короткі/нестандартні назви перед номером будинку.
+    dictionary_street_names = set()
+    try:
+        if os.path.exists(MAP_DICTIONARY_DB):
+            with sqlite3.connect(MAP_DICTIONARY_DB) as dictionary_db:
+                rows = dictionary_db.execute("""
+                    SELECT alias FROM street_aliases
+                    UNION
+                    SELECT name AS alias FROM streets
+                """).fetchall()
+                for row in rows:
+                    for variant in dictionary_name_variants(row[0]):
+                        dictionary_street_names.add(norm(variant))
+    except Exception as error:
+        print("LOCATION DICTIONARY READ ERROR:", repr(error), flush=True)
 
     metro_stations = [
         "Академмістечко", "Житомирська", "Святошин",
@@ -2158,6 +2177,7 @@ async def find_location_in_announcement(text):
                     and not has_street_prefix
                     and not street_suffix
                     and norm(street_name) not in known_single_word_streets
+                    and norm(street_name) not in dictionary_street_names
                 ):
                     continue
 
@@ -2355,7 +2375,18 @@ async def find_location_in_announcement(text):
         for match in locality_re.finditer(prepared):
             add(fallback_candidates, "locality", match.group(2))
 
-        # 9. Відомі населені пункти.
+        # 9. Відомі населені пункти та поширене написання
+        # «Корчувайте» замість назви місцевості «Корчувате».
+        locality_aliases = {
+            "корчувайте": "Корчувате"
+        }
+        for alias, locality in locality_aliases.items():
+            alias_pattern = (
+                r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
+            )
+            if re.search(alias_pattern, normalized_line):
+                add(fallback_candidates, "locality", locality)
+
         for locality in known_localities:
             locality_pattern = (
                 r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)"
