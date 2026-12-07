@@ -201,15 +201,18 @@ async function searchAddress() {
   // Якщо сервіс зависне, інші джерела все одно зможуть повернути результат.
   async function fetchSearchProvider(url, provider, options) {
     const controller = new AbortController();
+    const fetchOptions = { ...(options || {}) };
+    const timeoutMs = Number(fetchOptions.timeoutMs) || 12000;
+    delete fetchOptions.timeoutMs;
     const timeout = setTimeout(function() {
       controller.abort();
-    }, 12000);
+    }, timeoutMs);
 
-    sendSearchLog('provider_started', { provider, timeoutMs: 12000 });
+    sendSearchLog('provider_started', { provider, timeoutMs });
 
     try {
       const response = await fetch(url, {
-        ...(options || {}),
+        ...fetchOptions,
         signal: controller.signal
       });
 
@@ -404,6 +407,56 @@ async function searchAddress() {
     return results;
   }
   // --------------------------------------------------
+  // 4. GEOAPIFY — резервний пошук через Railway
+  // --------------------------------------------------
+
+  async function searchGeoapify(searchText) {
+    const response = await fetchSearchProvider(
+      MAP_API_URL + '/api/geoapify-search',
+      'geoapify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: searchText }),
+        timeoutMs: 12000
+      }
+    );
+
+    if (response.error) {
+      throw new Error(response.error);
+    }
+
+    const rows = Array.isArray(response.results)
+      ? response.results
+      : [];
+
+    return rows.map(function(item) {
+      const categories = Array.isArray(item.categories)
+        ? item.categories.join(' ')
+        : '';
+
+      return {
+        lat: Number(item.lat),
+        lon: Number(item.lon),
+        label: item.formatted || item.address_line1 || item.name || searchText,
+        name: item.name || item.street || '',
+        street: item.street || '',
+        housenumber: String(item.housenumber || '').toLowerCase(),
+        city: item.city || item.town || item.village || item.municipality || '',
+        state: item.state || '',
+        county: item.county || '',
+        suburb: item.suburb || item.district || '',
+        resultType: item.result_type || '',
+        objectClass: categories,
+        addressType: item.result_type || '',
+        source: 'geoapify'
+      };
+    }).filter(function(item) {
+      return validCoordinates(item.lat, item.lon);
+    });
+  }
+
+  // --------------------------------------------------
   // 4. NOMINATIM
   // --------------------------------------------------
 
@@ -560,10 +613,9 @@ async function searchAddress() {
   // Повторний пошук тієї самої назви не робить
   // три нові мережеві запити.
 
-  // Кеш результатів пошуку карти.
-  // Зберігаємо перевірені відповіді на пристрої до 30 днів,
-  // щоб повторні пошуки працювали без нового завантаження.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v3';
+  // Кешуємо лише знайдені результати. Порожні відповіді
+  // не зберігаємо: джерело могло бути тимчасово недоступним.
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v4';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
   const cache = searchAddress.cache ||
     (searchAddress.cache = new Map());
@@ -595,7 +647,7 @@ async function searchAddress() {
     const now = Date.now();
     const cached = cache.get(cacheKey);
 
-    if (cached && now - cached.time < CACHE_TTL) {
+    if (cached && now - cached.time < CACHE_TTL && cached.results.length) {
       sendSearchLog('cache_hit', {
         searchText,
         resultCount: cached.results.length
@@ -603,31 +655,64 @@ async function searchAddress() {
       return cached.results;
     }
 
-    // Лише якщо адреси ще немає в локальному кеші,
-    // карта звертається до зовнішніх пошукових сервісів.
-    sendSearchLog('provider_dispatch', {
-      searchText,
-      providers: ['kyiv_gis']
-    });
-    let responses;
-    try {
-      // Тимчасово тестуємо лише Kyiv GIS. Geoapify підключимо другим джерелом.
-      responses = await Promise.all([
-        searchKyivBuildingDatabase(searchText)
-      ]);
-    } catch (error) {
-      sendSearchLog('search_all_error', {
+    // Станції метро та об'єкти не шукаємо у вуличному шарі GIS.
+    // Для них одразу використовуємо Geoapify; для адрес і вулиць
+    // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
+    const isMetroQuery = /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText);
+    let allResults = [];
+
+    if (isMetroQuery) {
+      sendSearchLog('provider_dispatch', {
         searchText,
-        message: String(error && error.message || error).slice(0, 300)
+        providers: ['geoapify'],
+        reason: 'metro_query'
       });
-      throw error;
+      try {
+        allResults = await searchGeoapify(searchText);
+      } catch (error) {
+        sendSearchLog('geoapify_fallback_failed', {
+          searchText,
+          message: String(error && error.message || error).slice(0, 250)
+        });
+      }
+    } else {
+      sendSearchLog('provider_dispatch', {
+        searchText,
+        providers: ['kyiv_gis', 'geoapify']
+      });
+
+      try {
+        allResults = await searchKyivBuildingDatabase(searchText);
+      } catch (error) {
+        sendSearchLog('kyiv_gis_failed_trying_geoapify', {
+          searchText,
+          message: String(error && error.message || error).slice(0, 250)
+        });
+      }
+
+      if (!allResults.length) {
+        sendSearchLog('provider_fallback', {
+          searchText,
+          from: 'kyiv_gis',
+          to: 'geoapify'
+        });
+        try {
+          allResults = await searchGeoapify(searchText);
+        } catch (error) {
+          sendSearchLog('geoapify_fallback_failed', {
+            searchText,
+            message: String(error && error.message || error).slice(0, 250)
+          });
+        }
+      }
     }
-    const allResults = responses[0];
+
     sendSearchLog('provider_results', {
       searchText,
-      kyivGis: responses[0].length,
+      kyivGisOrGeoapify: allResults.length,
       total: allResults.length
     });
+
     const uniqueResults = [];
     const seen = new Map();
 
@@ -649,21 +734,24 @@ async function searchAddress() {
       }
     }
 
-    cache.set(cacheKey, {time: now, results: uniqueResults});
+    // Порожній масив не кешуємо, щоб тимчасовий збій GIS/API
+    // не блокував наступні спроби пошуку.
+    if (uniqueResults.length) {
+      cache.set(cacheKey, { time: Date.now(), results: uniqueResults });
 
-    // Обмежуємо розмір кешу, щоб не переповнювати пам'ять браузера.
-    while (cache.size > 150) {
-      cache.delete(cache.keys().next().value);
-    }
-
-    try {
-      const savedCache = {};
-      for (const [key, value] of cache.entries()) {
-        savedCache[key] = value;
+      while (cache.size > 150) {
+        cache.delete(cache.keys().next().value);
       }
-      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(savedCache));
-    } catch (error) {
-      console.warn('Не вдалося зберегти кеш пошуку:', error);
+
+      try {
+        const savedCache = {};
+        for (const [key, value] of cache.entries()) {
+          savedCache[key] = value;
+        }
+        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(savedCache));
+      } catch (error) {
+        console.warn('Не вдалося зберегти кеш пошуку:', error);
+      }
     }
 
     return uniqueResults;
