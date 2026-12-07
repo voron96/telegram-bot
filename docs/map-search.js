@@ -1,6 +1,8 @@
 // Окремий модуль пошуку карти.
 // Викликається з index.html після ініціалізації елементів і карти.
 function initializeMapSearch() {
+  const MAP_SEARCH_BUILD = '20261207-34';
+  let mapSearchInProgress = false;
   // Спільна класифікація пошукових запитів.
   function normalizeSearchIntent(value) {
     return String(value || '').toLocaleLowerCase('uk-UA')
@@ -108,9 +110,17 @@ async function searchAddress() {
 
   // Ігноруємо повторний виклик, поки попередній пошук ще виконується.
   // Важливо перевірити це ДО скасування таймера автозбереження.
-  if (searchButton.disabled) {
+  if (searchButton.disabled || mapSearchInProgress) {
+    sendSearchLog('search_duplicate_ignored', {
+      build: MAP_SEARCH_BUILD,
+      buttonDisabled: searchButton.disabled,
+      searchInProgress: mapSearchInProgress
+    });
     return;
   }
+
+  mapSearchInProgress = true;
+  sendSearchLog('search_module_build', { build: MAP_SEARCH_BUILD });
 
   // Новий повноцінний пошук скасовує попередній таймер,
   // щоб стара адреса не збереглася.
@@ -2184,6 +2194,7 @@ async function searchAddress() {
 
   } finally {
     searchButton.disabled = false;
+    mapSearchInProgress = false;
   }
 }
 
