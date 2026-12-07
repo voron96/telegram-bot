@@ -1630,9 +1630,19 @@ async function searchAddress() {
         searchAddress.highlight = null;
       }
 
-      // Точкова мітка ставиться без кола навколо знайденого місця.
-      searchAddress.highlight = L.marker(
-        [item.lat, item.lon]
+      // У режимі перегляду лише підсвічуємо місце колом,
+      // не створюючи звичайну картографічну мітку.
+      searchAddress.highlight = L.circleMarker(
+        [item.lat, item.lon],
+        {
+          radius: 11,
+          color: '#15803d',
+          weight: 3,
+          opacity: 1,
+          fillColor: '#22c55e',
+          fillOpacity: 0.28,
+          interactive: true
+        }
       ).addTo(map);
 
       searchAddress.highlight.bindPopup(
