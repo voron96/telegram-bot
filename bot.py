@@ -1583,10 +1583,17 @@ async def find_location_in_announcement(text):
         "Червоний хутір"
     ]
 
+    # Відомі ТРЦ — окремий тип, щоб карта шукала саме торговий центр.
+    known_malls = [
+        "Respublika Park", "Ретровіль", "Блокбастер",
+        "Лавіна Молл", "Гулівер", "Ocean Plaza",
+        "Караван", "Даринок", "SkyMall", "Dream Town",
+        "River Mall", "Cosmo Multimall", "Art Mall",
+        "ЦУМ", "Глобус", "Метроград", "Променада Центр",
+        "Аладдін", "New Way", "Епіцентр"
+    ]
+
     known_places = [
-        "Республіка", "Ретровіль", "Блокбастер",
-        "Лавіна", "Гулівер", "Оушен Плаза",
-        "Караван", "Даринок", "Епіцентр",
         "Ашан", "Сільпо", "Новус", "METRO",
         "Мармелад", "Охматдит"
     ]
@@ -1595,7 +1602,18 @@ async def find_location_in_announcement(text):
         "ахматдит": "Охматдит",
         "ахмадит": "Охматдит",
         "охмадит": "Охматдит",
-        "охмат дит": "Охматдит"
+        "охмат дит": "Охматдит",
+        "республіка": "Respublika Park",
+        "республіка парк": "Respublika Park",
+        "ресубліка": "Respublika Park",
+        "ретровиль": "Ретровіль",
+        "блок бастер": "Блокбастер",
+        "оушен плаза": "Ocean Plaza",
+        "океан плаза": "Ocean Plaza",
+        "дрім таун": "Dream Town",
+        "дрімтаун": "Dream Town",
+        "рівер молл": "River Mall",
+        "ривер молл": "River Mall"
     }
 
     forbidden = {
@@ -1819,22 +1837,34 @@ async def find_location_in_announcement(text):
 
             add(fallback_candidates, "poi", name)
 
-        # 7. ТРЦ, ТЦ, БЦ та інші об'єкти.
+        # 7. ТРЦ / ТЦ — окремий тип об'єкта.
+        mall_re = re.compile(
+            r"(?<!\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|"
+            r"торгов(?:ий|ельний)\s+комплекс)\s*[«\"']?"
+            r"(" + word + r"(?:\s+" + word + r"){0,3})",
+            re.IGNORECASE
+        )
+
+        for match in mall_re.finditer(prepared):
+            add(fallback_candidates, "mall", match.group(1).strip(" «\"'"))
+
+        # Відомі ТРЦ розпізнаємо і без слів "ТРЦ" або "ТЦ".
+        for mall in known_malls:
+            pattern = r"(?<!\w)" + re.escape(norm(mall)) + r"(?!\w)"
+            if re.search(pattern, normalized_line):
+                add(fallback_candidates, "mall", mall)
+
+        # 8. Інші об'єкти, не торгові центри.
         poi_re = re.compile(
-            r"\b(ТРЦ|ТЦ|БЦ|торгов(?:ий|ельний)\s+центр|"
-            r"торгов(?:ий|ельний)\s+комплекс|"
-            r"школа|університет|коледж|ринок|вокзал|"
-            r"автовокзал|завод|склад|супермаркет|аптека)"
+            r"\b(БЦ|бізнес[- ]центр|школа|університет|коледж|ринок|"
+            r"вокзал|автовокзал|завод|склад|супермаркет|аптека)"
             r"\s*[«\"']?("
             + word + r"(?:\s+" + word + r"){0,2})",
             re.IGNORECASE
         )
 
         for match in poi_re.finditer(prepared):
-            name = (
-                match.group(1) + " " + match.group(2)
-            ).strip()
-
+            name = (match.group(1) + " " + match.group(2)).strip()
             add(fallback_candidates, "poi", name)
 
         # 8. Населений пункт із позначенням.
@@ -1876,7 +1906,20 @@ async def find_location_in_announcement(text):
     if address_candidates:
         candidates = address_candidates
     else:
-        candidates = fallback_candidates
+        # Пріоритет типів: ТРЦ/об'єкт з явним типом, вулиця, метро,
+        # інші орієнтири, населений пункт. Беремо один запит:
+        # check_map_request_access передає карті лише detected[0].
+        priority = {
+            "mall": 0,
+            "street": 1,
+            "metro": 2,
+            "poi": 3,
+            "locality": 4
+        }
+        candidates = sorted(
+            fallback_candidates,
+            key=lambda item: priority.get(item["kind"], 9)
+        )[:1]
 
     if not candidates:
         print("AUTO LOCATION: чітке місце не розпізнано")
@@ -1895,6 +1938,8 @@ async def find_location_in_announcement(text):
             query = f"{place}, Київ"
         elif kind == "metro":
             query = f"метро {place}, Київ"
+        elif kind == "mall":
+            query = f"ТРЦ {place}, Київ"
         elif kind == "poi":
             query = f"{place}, Київ"
         else:
@@ -1903,7 +1948,7 @@ async def find_location_in_announcement(text):
         if query not in queries:
             queries.append(query)
 
-    queries = queries[:10]
+    queries = queries[:1]
 
     print("AUTO LOCATION CANDIDATES:", candidates)
     print("AUTO LOCATION SEARCH QUERIES:", queries)
