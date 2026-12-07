@@ -167,7 +167,7 @@ async function searchAddress() {
     /^(станція метро|станция метро|метро)\s*/i
       .test(originalQuery);
 
-  const explicitCity =
+  let explicitCity =
     /^(місто|м\.|село|селище|смт)\s*/i
       .test(originalQuery);
 
@@ -209,9 +209,21 @@ async function searchAddress() {
       }
     }
     if (foundAt >= 0) {
-      requestedLocality = locality;
-      queryTokens.splice(foundAt, localityTokens.length);
-      query = queryTokens.join(' ').replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
+      const remainingTokens = queryTokens.filter((token, tokenIndex) =>
+        tokenIndex < foundAt || tokenIndex >= foundAt + localityTokens.length
+      );
+
+      // Якщо користувач ввів лише назву міста, не видаляємо її
+      // як уточнення адреси — це і є об'єкт пошуку.
+      if (remainingTokens.length === 0) {
+        explicitCity = true;
+        requestedLocality = '';
+      } else {
+        requestedLocality = locality;
+        query = remainingTokens.join(' ')
+          .replace(/\s+/g, ' ')
+          .replace(/^[,\s]+|[,\s]+$/g, '');
+      }
       break;
     }
   }
@@ -249,7 +261,8 @@ async function searchAddress() {
     'аладдін': 'Аладдін', 'new way': 'New Way'
   };
   const requestedMall = mallAliases[normalize(placeName)] || '';
-  const isMallQuery = isMallSearchText(originalQuery) || isMallSearchText(placeName);
+  const isMallQuery = Boolean(requestedMall) ||
+    isMallSearchText(originalQuery) || isMallSearchText(placeName);
 
   if (requestedMall) {
     placeName = requestedMall;
@@ -714,7 +727,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v16';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v17';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -766,14 +779,18 @@ async function searchAddress() {
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
     const isMetroQuery = isMetroSearchText(searchText, explicitStreet || Boolean(requestedHouse));
-    const isMallRequest = isMallSearchText(searchText) || isMallQuery;
+    const isMallRequest = Boolean(requestedMall) ||
+      isMallSearchText(searchText) || isMallQuery;
+    const isSettlementRequest = explicitCity;
     const isHealthcareRequest = isKnownHealthcareSearchText(searchText);
     const isHousingComplexRequest = isHousingComplexSearchText(searchText);
     let allResults = [];
 
-    if (isMetroQuery || isMallRequest || isHealthcareRequest || isHousingComplexRequest) {
+    if (isMetroQuery || isMallRequest || isSettlementRequest ||
+        isHealthcareRequest || isHousingComplexRequest) {
       const reason = isMetroQuery ? 'metro_query' :
         isMallRequest ? 'mall_query' :
+        isSettlementRequest ? 'settlement_query' :
         isHealthcareRequest ? 'healthcare_query' : 'housing_complex_query';
       sendSearchLog('provider_dispatch', {
         searchText,
@@ -803,6 +820,27 @@ async function searchAddress() {
             const textResults = await searchGeoapify(searchText);
             allResults.push(...textResults);
           }
+        } else if (isSettlementRequest) {
+          // Geoapify type=city повертає міста, селища та села,
+          // а не однойменні станції метро чи випадкові об'єкти.
+          allResults = await searchGeoapify(placeName, {
+            name: placeName,
+            country: 'Ukraine',
+            type: 'city'
+          });
+          sendSearchLog('settlement_provider_results', {
+            requested: placeName,
+            resultCount: allResults.length,
+            candidates: allResults.slice(0, 8).map(function(item) {
+              return {
+                name: String(item.name || '').slice(0, 100),
+                label: String(item.label || '').slice(0, 180),
+                type: String(item.resultType || '').slice(0, 80),
+                lat: item.lat,
+                lon: item.lon
+              };
+            })
+          });
         } else if (requestedMall === 'Respublika Park') {
           // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
           // Офіційна адреса ТРЦ: Кільцева дорога, 1, Київ.
@@ -1417,18 +1455,22 @@ function findExactHouse(results, houseNumber) {
     // Спочатку виконуємо один загальний пошук.
 
   
-    const searchLocality = requestedLocality || 'Київ';
-    const metroIntent = !explicitStreet && !requestedHouse &&
+    const searchLocality = requestedLocality || (explicitCity ? '' : 'Київ');
+    const metroIntent = !explicitCity && !explicitStreet && !requestedHouse &&
       (explicitMetro || isMetroSearchText(placeName, false));
-    const scopedQuery = requestedHouse
-      ? placeName + ' ' + requestedHouse + ', ' + searchLocality
-      : metroIntent
-        ? 'станція метро ' + placeName + ', ' + searchLocality
-        : placeName + ', ' + searchLocality;
+    const scopedQuery = explicitCity
+      ? placeName + ', Україна'
+      : requestedHouse
+        ? placeName + ' ' + requestedHouse + ', ' + searchLocality
+        : metroIntent
+          ? 'станція метро ' + placeName + ', ' + searchLocality
+          : placeName + ', ' + searchLocality;
 
     let results = await searchAll(scopedQuery);
 
     function belongsToRequestedLocality(item) {
+      if (!searchLocality) return true;
+
       const city = normalize(item.city);
       const suburb = normalize(item.suburb);
       const wanted = normalize(searchLocality);
@@ -1695,7 +1737,7 @@ function findExactHouse(results, houseNumber) {
           ? '🛍️ Шукаємо торговий центр...'
           : 'Шукаємо торгові центри та інші об’єкти...');
 
-        if (isMallSearchText(originalQuery) || isMallSearchText(placeName)) {
+        if (requestedMall || isMallSearchText(originalQuery) || isMallSearchText(placeName)) {
           selectedPlace = bestMatch(results, placeName, function(item) {
             const type = getItemType(item);
             const name = normalize(item.name || '');
