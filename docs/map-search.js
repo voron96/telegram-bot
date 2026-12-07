@@ -714,7 +714,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v15';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v16';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -1375,19 +1375,16 @@ function findExactHouse(results, houseNumber) {
         searchAddress.highlight = null;
       }
 
-      searchAddress.highlight = L.circle(
-        [item.lat, item.lon],
-        {
-          radius: 35,
-          color: '#f59e0b',
-          weight: 4,
-          opacity: 1,
-          fillColor: '#facc15',
-          fillOpacity: 0.45
-        }
+      // Точкова мітка ставиться без кола навколо знайденого місця.
+      searchAddress.highlight = L.marker(
+        [item.lat, item.lon]
       ).addTo(map);
 
-      map.setView([item.lat, item.lon], 18);
+      searchAddress.highlight.bindPopup(
+        String(item.label || 'Знайдене місце')
+      );
+
+      map.setView([item.lat, item.lon], 19);
 
       setStatus(message + ' ' + item.label);
       return;
