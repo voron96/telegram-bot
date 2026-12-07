@@ -2177,7 +2177,7 @@ async function searchAddress() {
       mode,
       lat: selectedPlace.lat,
       lon: selectedPlace.lon,
-      action: mode === 'view' ? 'map_set_view_called' : mode === 'vacancy' ? 'save_button_click_called' : 'choose_place_called'
+      action: mode === 'view' ? 'map_set_view_called' : mode === 'vacancy' ? 'vacancy_place_selected_auto_save_scheduled' : 'choose_place_called'
     });
 
     resultsBox.style.display = 'none';
