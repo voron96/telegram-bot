@@ -51,7 +51,7 @@ function initializeMapSearch() {
   }
   function isHousingComplexSearchText(value) {
     // \b у JavaScript не є межею слова для кирилиці.
-    return /(?:^|\\s)(?:жк\\.?|житловий комплекс)(?:\\s|$)/iu.test(
+    return /(?:^|\s)(?:жк\.?|житловий комплекс)(?:\s|$)/iu.test(
       normalizeSearchIntent(value)
     );
   }
@@ -701,7 +701,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v8';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v9';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
