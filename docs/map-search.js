@@ -163,6 +163,31 @@ async function searchAddress() {
     ? query.slice(0, houseMatch.index).trim()
     : query;
 
+  const mallAliases = {
+    'республіка': 'Respublika Park', 'республіка парк': 'Respublika Park',
+    'ресубліка': 'Respublika Park', 'respublika': 'Respublika Park',
+    'respublika park': 'Respublika Park',
+    'ретровіль': 'Ретровіль', 'ретровиль': 'Ретровіль',
+    'блокбастер': 'Блокбастер',
+    'лавіна': 'Lavina Mall', 'лавина': 'Lavina Mall',
+    'гулівер': 'Gulliver',
+    'оушен плаза': 'Ocean Plaza', 'океан плаза': 'Ocean Plaza',
+    'караван': 'ТРЦ Караван', 'даринок': 'Даринок',
+    'скаймол': 'SkyMall', 'skymall': 'SkyMall',
+    'дрім таун': 'Dream Town', 'дрімтаун': 'Dream Town',
+    'dream town': 'Dream Town',
+    'рівер молл': 'River Mall', 'ривер молл': 'River Mall',
+    'river mall': 'River Mall', 'cosmo multimall': 'Cosmo Multimall',
+    'арт молл': 'Art Mall', 'цум': 'ЦУМ', 'глобус': 'Глобус',
+    'метроград': 'Метроград', 'променада центр': 'Променада Центр',
+    'аладдін': 'Аладдін', 'new way': 'New Way'
+  };
+  const requestedMall = mallAliases[normalize(placeName)] || '';
+  if (requestedMall) {
+    placeName = requestedMall;
+    sendSearchLog('mall_alias_resolved', { requested: query, resolved: requestedMall });
+  }
+
   if (!placeName) {
     sendSearchLog('invalid_query', { query, reason: 'empty_place_name' });
     setStatus('Введіть назву місця або вулиці.');
@@ -202,7 +227,7 @@ async function searchAddress() {
   async function fetchSearchProvider(url, provider, options) {
     const controller = new AbortController();
     const fetchOptions = { ...(options || {}) };
-    const timeoutMs = Number(fetchOptions.timeoutMs) || 3500;
+    const timeoutMs = Number(fetchOptions.timeoutMs) || 2500;
     delete fetchOptions.timeoutMs;
     const timeout = setTimeout(function() {
       controller.abort();
@@ -418,7 +443,7 @@ async function searchAddress() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: searchText }),
-        timeoutMs: 7000
+        timeoutMs: 4500
       }
     );
 
@@ -615,7 +640,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v5';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v6';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -667,9 +692,25 @@ async function searchAddress() {
     // Станції метро та об'єкти не шукаємо у вуличному шарі GIS.
     // Для них одразу використовуємо Geoapify; для адрес і вулиць
     // спочатку Kyiv GIS, а Geoapify — резервним джерелом.
-    const isMetroQuery = /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText);
-    const isMallQuery = /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|shopping\s+mall)/iu.test(originalQuery) ||
-      /respublika\s+park|ретровіл|блокбастер|лавіна|гулівер|ocean\s+plaza|караван|даринок|skymall|dream\s*town|river\s*mall|cosmo\s*multimall|art\s*mall|цум|глобус|метроград|променада\s+центр|аладдін|new\s+way/iu.test(placeName);
+    const knownMetroNames = [
+      'Академмістечко','Житомирська','Святошин','Нивки','Берестейська',
+      'Шулявська','Політехнічний інститут','Вокзальна','Університет',
+      'Театральна','Хрещатик','Арсенальна','Дніпро','Гідропарк',
+      'Лівобережна','Дарниця','Чернігівська','Лісова','Сирець',
+      'Дорогожичі','Лук’янівська','Золоті ворота','Палац спорту',
+      'Кловська','Печерська','Звіринецька','Видубичі','Славутич',
+      'Осокорки','Позняки','Харківська','Вирлиця','Бориспільська',
+      'Червоний хутір','Теремки','Іподром','Виставковий центр',
+      'Васильківська','Голосіївська','Деміївська','Либідська',
+      'Палац Україна','Олімпійська','Площа Українських Героїв',
+      'Майдан Незалежності','Поштова площа','Контрактова площа',
+      'Тараса Шевченка','Почайна','Оболонь','Мінська','Героїв Дніпра'
+    ];
+    const isMetroQuery =
+      /(?:станц(?:ія|ии)\s+метро|метро)\s+/iu.test(searchText) ||
+      knownMetroNames.some(name => normalize(searchText).startsWith(normalize(name) + ' '));
+    const isMallQuery = Boolean(requestedMall) ||
+      /(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|торгов(?:ий|ельний)\s+комплекс|shopping\s+mall)/iu.test(originalQuery);
     let allResults = [];
 
     if (isMetroQuery || isMallQuery) {
@@ -1210,20 +1251,7 @@ function findExactHouse(results, houseNumber) {
     // Якщо очищений запит не дав відповідного результату,
     // пробуємо початковий текст.
 
-    if (
-      results.length === 0 &&
-      normalize(originalQuery) !== normalize(placeName) &&
-      !results.some(function(item) {
-        return (
-          nameMatches(getPlaceName(item), placeName) ||
-          nameMatches(item.label, placeName)
-        );
-      })
-    ) {
-      const originalResults = await searchAll(originalQuery + ', ' + searchLocality);
 
-      results = results.concat(originalResults.filter(belongsToRequestedLocality));
-    }
 
     
     // ------------------------------------------------
@@ -1460,12 +1488,27 @@ function findExactHouse(results, houseNumber) {
       // аптеки, школи, парки та інші об'єкти.
 
       if (!selectedPlace) {
-        setStatus('Шукаємо торгові центри та інші об’єкти...');
+        setStatus(isMallQuery
+          ? '🛍️ Шукаємо торговий центр...'
+          : 'Шукаємо торгові центри та інші об’єкти...');
 
-        selectedPlace = findPOI(results);
-
-        if (selectedPlace) {
-          resultMessage = '🏢 Знайдено об’єкт:';
+        if (isMallQuery) {
+          selectedPlace = bestMatch(results, placeName, function(item) {
+            const type = getItemType(item);
+            const name = normalize(item.name || '');
+            const label = normalize(item.label || '');
+            const matchesName =
+              nameMatches(name, placeName) || nameMatches(label, placeName);
+            const mallType =
+              type.includes('shopping_mall') || type.includes('mall') ||
+              type.includes('commercial') || type.includes('retail');
+            return matchesName && (mallType || isPOI(item)) &&
+              !isMetro(item) && !isSettlement(item) && !isStreet(item);
+          });
+          if (selectedPlace) resultMessage = '🛍️ Знайдено торговий центр:';
+        } else {
+          selectedPlace = findPOI(results);
+          if (selectedPlace) resultMessage = '🏢 Знайдено об’єкт:';
         }
       }
 
