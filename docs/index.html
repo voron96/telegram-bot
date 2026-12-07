@@ -1055,8 +1055,6 @@ gpsButton.addEventListener('click', function() {
 
 
 async function saveSelectedPlace(source) {
-  cancelVacancyAutoSave('save_started');
-
   if (mode === 'vacancy' && vacancySaveInProgress) {
     logMapEvent('save_ignored', { source: source || 'unknown', reason: 'already_in_progress' });
     return;
@@ -1068,6 +1066,10 @@ async function saveSelectedPlace(source) {
     setStatus('Спочатку виберіть місце на карті.');
     return;
   }
+
+  // Не скасовуємо 45-секундний таймер, якщо координат ще немає.
+  // Після появи координат scheduleVacancyAutoSave() збереже їх автоматично.
+  cancelVacancyAutoSave('save_started');
 
   if (mode === 'home') {
     const data = {
