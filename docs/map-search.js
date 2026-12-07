@@ -1577,8 +1577,13 @@ async function searchAddress() {
         });
         return null;
       }
+      data.result.originalStreetQuery = String(street || "");
+      data.result.aliasNotice = data.result.renamedFrom
+        ? "ℹ️ «" + data.result.renamedFrom + "» — сучасна назва: «" + data.result.street + "»."
+        : "";
       sendSearchLog("dictionary_fallback_found", {
         street: data.result.street,
+        renamedFrom: data.result.renamedFrom || "",
         house,
         exact: data.result.exact,
         lat: data.result.lat,
@@ -1641,6 +1646,9 @@ async function searchAddress() {
     }
 
     choosePlace(item.lat, item.lon, item.label);
+    if (selectedPlace && item.aliasNotice) {
+      selectedPlace.aliasNotice = item.aliasNotice;
+    }
 
     // Для вакансії карта сама підтверджує знайдений результат
     // тим самим обробником, який викликає зелена галочка.
