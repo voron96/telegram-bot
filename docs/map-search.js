@@ -764,7 +764,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v20';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v21';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -916,25 +916,40 @@ async function searchAddress() {
         } else if (requestedMall === 'Respublika Park') {
           // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
           // Офіційна адреса ТРЦ: Кільцева дорога, 1, Київ.
+          // Спочатку просимо Geoapify знайти сам об'єкт за назвою,
+          // а не магазини, які розташовані всередині ТРЦ.
+          const structuredMallResults = await searchGeoapify(
+            'Республіка Парк, Київ',
+            {
+              name: 'Республіка Парк',
+              city: 'Kyiv',
+              country: 'Ukraine',
+              type: 'amenity'
+            }
+          );
+          allResults.push(...structuredMallResults);
+
+          const isExactRespublikaPark = function(item) {
+            const candidateName = normalize(item.name || '')
+              .replace(/^(?:трц|тц)\\s+/u, '');
+            return candidateName === 'республіка парк' ||
+              candidateName === 'respublika park';
+          };
+
+          let exactMallFound = structuredMallResults.some(isExactRespublikaPark);
           const mallQueries = [
+            'ЖК Республіка, Київ',
             'Respublika Park, Кільцева дорога, 1, Київ',
             'ТРЦ Respublika Park, Київ',
             'Respublika Park shopping mall, Kyiv, Ukraine',
             'Республіка Парк, Київ',
             'Respublika Park, Теремки, Київ'
           ];
-          let exactMallFound = false;
           for (const mallQuery of mallQueries) {
+            if (exactMallFound) break;
             const batch = await searchGeoapify(mallQuery);
             allResults.push(...batch);
-            exactMallFound = batch.some(function(item) {
-              const candidateName = normalize(
-                String(item.name || '') + ' ' + String(item.label || '')
-              );
-              return candidateName.includes('respublika') &&
-                candidateName.includes('park');
-            });
-            if (exactMallFound) break;
+            exactMallFound = batch.some(isExactRespublikaPark);
           }
           sendSearchLog('respublika_provider_candidates', {
             foundExactName: exactMallFound,
@@ -1878,23 +1893,29 @@ function findExactHouse(results, houseNumber) {
           : 'Шукаємо торгові центри та інші об’єкти...');
 
         if (requestedMall || isMallSearchText(originalQuery) || isMallSearchText(placeName)) {
-          selectedPlace = bestMatch(results, placeName, function(item) {
-            const type = getItemType(item);
-            const name = normalize(item.name || '');
-            const label = normalize(item.label || '');
-            const matchesName =
-              nameMatches(name, placeName) || nameMatches(label, placeName);
-            const exactRespublikaName = requestedMall === 'Respublika Park' &&
-              (name + ' ' + label).includes('respublika') &&
-              (name + ' ' + label).includes('park');
-            const mallType =
-              type.includes('shopping_mall') || type.includes('mall') ||
-              type.includes('commercial') || type.includes('retail');
-            // Для конкретно названого ТРЦ точний збіг назви важливіший
-            // за неповну категорію, яку Geoapify іноді не повертає.
-            return matchesName && (mallType || isPOI(item) || exactRespublikaName) &&
-              !isMetro(item) && !isSettlement(item) && !isStreet(item);
-          });
+          if (requestedMall === 'Respublika Park') {
+            // Для цього ТРЦ Geoapify повертає назву кирилицею,
+            // тому звичайний nameMatches з латинським alias не підходить.
+            selectedPlace = results.find(function(item) {
+              const name = normalize(item.name || '')
+                .replace(/^(?:трц|тц)\\s+/u, '');
+              return (name === 'республіка парк' || name === 'respublika park') &&
+                !isMetro(item) && !isSettlement(item) && !isStreet(item);
+            }) || null;
+          } else {
+            selectedPlace = bestMatch(results, placeName, function(item) {
+              const type = getItemType(item);
+              const name = normalize(item.name || '');
+              const label = normalize(item.label || '');
+              const matchesName =
+                nameMatches(name, placeName) || nameMatches(label, placeName);
+              const mallType =
+                type.includes('shopping_mall') || type.includes('mall') ||
+                type.includes('commercial') || type.includes('retail');
+              return matchesName && (mallType || isPOI(item)) &&
+                !isMetro(item) && !isSettlement(item) && !isStreet(item);
+            });
+          }
           if (selectedPlace) resultMessage = '🛍️ Знайдено торговий центр:';
         } else {
           selectedPlace = findPOI(results);
