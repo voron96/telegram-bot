@@ -1075,10 +1075,16 @@ def dictionary_street_midpoint(lines):
 def find_dictionary_street(db, query):
     import difflib
     query_variants = dictionary_name_variants(query)
-    rows = db.execute(
-        "SELECT street_id, alias FROM street_aliases"
-    ).fetchall()
+    # Перевіряємо і таблицю псевдонімів, і канонічні назви вулиць.
+    # Це захищає від ситуації, коли назва є в streets, але її немає
+    # серед окремо збережених alias-записів.
+    rows = db.execute("""
+        SELECT street_id, alias FROM street_aliases
+        UNION ALL
+        SELECT id AS street_id, name AS alias FROM streets
+    """).fetchall()
     exact_ids, scored = set(), {}
+    best_alias_by_street = {}
     for row in rows:
         alias_variants = dictionary_name_variants(row["alias"])
         if query_variants.intersection(alias_variants):
@@ -1094,14 +1100,33 @@ def find_dictionary_street(db, query):
         street_id = int(row["street_id"])
         if score > scored.get(street_id, 0):
             scored[street_id] = score
+            best_alias_by_street[street_id] = str(row["alias"])
     if len(exact_ids) == 1:
         return next(iter(exact_ids)), "exact"
     if len(exact_ids) > 1:
         return None, "ambiguous"
     ranked = sorted(scored.items(), key=lambda item: item[1], reverse=True)
     if not ranked or ranked[0][1] < 0.84:
+        # Показуємо кілька найближчих назв у Railway Logs для діагностики,
+        # але не приймаємо слабкий збіг і не ставимо неправильну мітку.
+        print("KYIV DICTIONARY CLOSE STREETS:", [
+            {
+                "street_id": street_id,
+                "alias": best_alias_by_street.get(street_id, ""),
+                "score": round(score, 3)
+            }
+            for street_id, score in ranked[:5]
+        ], flush=True)
         return None, "not_found"
     if len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 0.045:
+        print("KYIV DICTIONARY AMBIGUOUS STREETS:", [
+            {
+                "street_id": street_id,
+                "alias": best_alias_by_street.get(street_id, ""),
+                "score": round(score, 3)
+            }
+            for street_id, score in ranked[:5]
+        ], flush=True)
         return None, "ambiguous"
     return ranked[0][0], "fuzzy"
 
