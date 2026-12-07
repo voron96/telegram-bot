@@ -415,7 +415,10 @@ function scheduleVacancyAutoSave() {
   const expectedLat = selectedPlace.lat;
   const expectedLon = selectedPlace.lon;
 
-  setStatus('✅ Координати знайдено. Якщо місце правильне, мітка автоматично додасться через 45 секунд. Можна скасувати.');
+  setStatus(
+    (selectedPlace.aliasNotice ? selectedPlace.aliasNotice + " " : "") +
+    '✅ Координати знайдено. Якщо місце правильне, мітка автоматично додасться через 45 секунд. Можна скасувати.'
+  );
 
   vacancyAutoSaveTimer = setTimeout(function() {
     vacancyAutoSaveTimer = null;
