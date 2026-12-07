@@ -531,6 +531,7 @@ async function searchAddress() {
   }
 
   async function searchAll(searchText) {
+    sendSearchLog('search_all_entered', { searchText });
     const cacheKey = normalize(searchText);
     const now = Date.now();
     const cached = cache.get(cacheKey);
@@ -545,11 +546,24 @@ async function searchAddress() {
 
     // Лише якщо адреси ще немає в локальному кеші,
     // карта звертається до зовнішніх пошукових сервісів.
-    const responses = await Promise.all([
-      searchKyivBuildingDatabase(searchText),
-      searchNominatim(searchText),
-      searchPhoton(searchText)
-    ]);
+    sendSearchLog('provider_dispatch', {
+      searchText,
+      providers: ['kyiv_gis', 'nominatim', 'photon']
+    });
+    let responses;
+    try {
+      responses = await Promise.all([
+        searchKyivBuildingDatabase(searchText),
+        searchNominatim(searchText),
+        searchPhoton(searchText)
+      ]);
+    } catch (error) {
+      sendSearchLog('search_all_error', {
+        searchText,
+        message: String(error && error.message || error).slice(0, 300)
+      });
+      throw error;
+    }
     const allResults = responses[0].concat(responses[1], responses[2]);
     sendSearchLog('provider_results', {
       searchText,
@@ -1015,7 +1029,12 @@ function findExactHouse(results, houseNumber) {
       : placeName + ', ' + searchLocality;
 
     sendSearchLog('query_sent', { scopedQuery, searchLocality });
+    sendSearchLog('search_all_call', { scopedQuery });
     let results = await searchAll(scopedQuery);
+    sendSearchLog('search_all_returned', {
+      scopedQuery,
+      resultCount: results.length
+    });
 
     function belongsToRequestedLocality(item) {
       const city = normalize(item.city);
