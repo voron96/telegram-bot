@@ -46,8 +46,23 @@ function initializeMapSearch() {
     return /^(?:станція метро|станция метро|метро)\s+/iu.test(raw) ||
       MAP_METRO_NAMES.some(name => normalizeSearchIntent(name) === q);
   }
+  const MAP_HEALTHCARE_ALIASES = {
+    'охматдит': 'Охматдит',
+    'охмадит': 'Охматдит',
+    'ахматдит': 'Охматдит',
+    'феофанія': 'Клінічна лікарня Феофанія',
+    'феофания': 'Клінічна лікарня Феофанія',
+    'лікарня феофанія': 'Клінічна лікарня Феофанія',
+    'олександрівська лікарня': 'Олександрівська клінічна лікарня',
+    'інститут серця': 'Інститут серця',
+    'институт сердца': 'Інститут серця'
+  };
   function isKnownHealthcareSearchText(value) {
-    return /(?:охматдит|охмадит|ахматдит|дитяча лікарня|лікарня|госпіталь|hospital|clinic)/iu.test(normalizeSearchIntent(value));
+    const q = normalizeSearchIntent(value)
+      .replace(/^(?:лікарня|клінічна лікарня|поліклініка|клініка|госпіталь|медичний центр|медцентр)\s+/u, '')
+      .replace(/,?\s*(?:київ|kyiv|kiev)$/u, '').trim();
+    return /(?:охматдит|охмадит|ахматдит|дитяча лікарня|лікарня|госпіталь|hospital|clinic|поліклініка|клініка)/iu.test(normalizeSearchIntent(value)) ||
+      Object.prototype.hasOwnProperty.call(MAP_HEALTHCARE_ALIASES, q);
   }
   function isHousingComplexSearchText(value) {
     // \b у JavaScript не є межею слова для кирилиці.
@@ -152,6 +167,12 @@ async function searchAddress() {
       ''
     );
 
+    // Тип об'єкта зберігаємо окремо, а з назви прибираємо лише префікс.
+    cleaned = cleaned.replace(
+      /^(?:жк\.?|житловий комплекс|лікарня|клінічна лікарня|поліклініка|клініка|госпіталь|медичний центр|медцентр)\s+/i,
+      ''
+    );
+
     // Прибираємо скорочення типів вулиць.
     cleaned = cleaned.replace(
       /^(вулиця|вул\.?|улица|ул\.?|провулок|пров\.?|перехід|проспект|просп\.?|пр-т|бульвар|б-р|площа|пл\.?)\s*/i,
@@ -174,6 +195,10 @@ async function searchAddress() {
   const explicitStreet =
     /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/i
       .test(originalQuery);
+  const explicitHousingComplex = isHousingComplexSearchText(originalQuery);
+  const explicitHealthcare =
+    /^(?:лікарня|клінічна лікарня|поліклініка|клініка|госпіталь|медичний центр|медцентр)\s+/iu
+      .test(originalQuery);
 
     // Очищуємо запит перед пошуком.
   let query = cleanQuery(originalQuery) || originalQuery;
@@ -194,7 +219,7 @@ async function searchAddress() {
 
   // Населений пункт може бути до або після адреси.
   // Без нього адресний пошук обмежується Києвом.
-  const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Київ','Киев','Kyiv','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина'];
+  const localityNames = ['Петропавлівська Борщагівка','Софіївська Борщагівка','Київ','Киев','Kyiv','Боярка','Бортничі','Бориспіль','Ірпінь','Буча','Вишневе','Обухів','Васильків','Фастів','Бровари','Вишгород','Гостомель','Коцюбинське','Чабани','Гатне','Крюківщина','Славутич'];
   // Населений пункт — лише окреме слово, не частина назви станції.
   const queryTokens = query.split(/\s+/).filter(Boolean);
   const normalizedTokens = queryTokens.map(token => normalize(token).replace(/^[,]+|[,]+$/g, ''));
@@ -260,9 +285,20 @@ async function searchAddress() {
     'метроград': 'Метроград', 'променада центр': 'Променада Центр',
     'аладдін': 'Аладдін', 'new way': 'New Way'
   };
-  const requestedMall = mallAliases[normalize(placeName)] || '';
-  const isMallQuery = Boolean(requestedMall) ||
-    isMallSearchText(originalQuery) || isMallSearchText(placeName);
+  const requestedHealthcare = MAP_HEALTHCARE_ALIASES[normalize(placeName)] || '';
+  const requestedMall = explicitHousingComplex
+    ? ''
+    : (mallAliases[normalize(placeName)] || '');
+  const isMallQuery = !explicitHousingComplex && (Boolean(requestedMall) ||
+    isMallSearchText(originalQuery) || isMallSearchText(placeName));
+
+  if (requestedHealthcare) {
+    placeName = requestedHealthcare;
+    sendSearchLog('healthcare_alias_resolved', {
+      requested: query,
+      resolved: requestedHealthcare
+    });
+  }
 
   if (requestedMall) {
     placeName = requestedMall;
@@ -727,7 +763,7 @@ async function searchAddress() {
 
   // Кешуємо лише знайдені результати. Порожні відповіді
   // не зберігаємо: джерело могло бути тимчасово недоступним.
-  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v18';
+  const CACHE_STORAGE_KEY = 'parttime_map_search_cache_v19';
   const CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 
   // Окремо скидаємо кеш у пам'яті при зміні версії.
@@ -782,8 +818,10 @@ async function searchAddress() {
     const isMallRequest = Boolean(requestedMall) ||
       isMallSearchText(searchText) || isMallQuery;
     const isSettlementRequest = explicitCity;
-    const isHealthcareRequest = isKnownHealthcareSearchText(searchText);
-    const isHousingComplexRequest = isHousingComplexSearchText(searchText);
+    const isHealthcareRequest = explicitHealthcare ||
+      Boolean(requestedHealthcare) || isKnownHealthcareSearchText(searchText);
+    const isHousingComplexRequest = explicitHousingComplex ||
+      isHousingComplexSearchText(searchText);
     let allResults = [];
 
     if (isMetroQuery || isMallRequest || isSettlementRequest ||
@@ -836,6 +874,38 @@ async function searchAddress() {
                 type: String(item.resultType || '').slice(0, 80),
                 lat: item.lat,
                 lon: item.lon
+              };
+            })
+          });
+        } else if (isHealthcareRequest) {
+          allResults = await searchGeoapify(searchText, {
+            name: placeName, city: 'Kyiv', country: 'Ukraine', type: 'amenity'
+          });
+          sendSearchLog('healthcare_provider_results', {
+            requested: placeName,
+            resultCount: allResults.length,
+            candidates: allResults.slice(0, 8).map(function(item) {
+              return {
+                name: String(item.name || '').slice(0, 100),
+                label: String(item.label || '').slice(0, 180),
+                type: String(item.resultType || '').slice(0, 80),
+                categories: String(item.objectClass || '').slice(0, 120)
+              };
+            })
+          });
+        } else if (isHousingComplexRequest) {
+          allResults = await searchGeoapify(searchText, {
+            name: placeName, city: 'Kyiv', country: 'Ukraine', type: 'building'
+          });
+          sendSearchLog('housing_provider_results', {
+            requested: placeName,
+            resultCount: allResults.length,
+            candidates: allResults.slice(0, 8).map(function(item) {
+              return {
+                name: String(item.name || '').slice(0, 100),
+                label: String(item.label || '').slice(0, 180),
+                type: String(item.resultType || '').slice(0, 80),
+                categories: String(item.objectClass || '').slice(0, 120)
               };
             })
           });
@@ -1349,17 +1419,35 @@ async function searchAddress() {
   // 12. ПОШУК ТРЦ, МАГАЗИНІВ ТА ІНШИХ ОБ'ЄКТІВ
   // --------------------------------------------------
 
+  function isHealthcareResult(item) {
+    const type = getItemType(item);
+    const healthcareCategory =
+      /(?:healthcare|hospital|clinic|doctors|dentist|medical|amenity\s*[:.]?\s*(?:hospital|clinic))/iu.test(type);
+    const exactKnownName = Boolean(requestedHealthcare) &&
+      (nameMatches(item.name, requestedHealthcare) ||
+       nameMatches(item.label, requestedHealthcare));
+    return healthcareCategory || exactKnownName;
+  }
+
+  function isHousingComplexResult(item) {
+    const type = getItemType(item);
+    const buildingCategory = /(?:building|residential|apartments|house)/iu.test(type);
+    const exactName = nameMatches(item.name, placeName) ||
+      nameMatches(item.label, placeName);
+    return buildingCategory && exactName &&
+      !isMetro(item) && !isSettlement(item) && !isStreet(item);
+  }
+
   function findPOI(results) {
     return bestMatch(
       results,
       placeName,
       function(item) {
-        return (
-          (isPOI(item) || isKnownHealthcareSearchText(originalQuery)) &&
-          !isMetro(item) &&
-          !isSettlement(item) &&
-          !isStreet(item)
-        );
+        const medicalMatch = (explicitHealthcare || requestedHealthcare)
+          ? isHealthcareResult(item)
+          : isPOI(item);
+        return medicalMatch && !isMetro(item) &&
+          !isSettlement(item) && !isStreet(item);
       }
     );
   }
@@ -1729,6 +1817,18 @@ function findExactHouse(results, houseNumber) {
 
       // Торгові центри, магазини, лікарні,
       // аптеки, школи, парки та інші об'єкти.
+
+      if (!selectedPlace && explicitHousingComplex) {
+        setStatus('🏢 Шукаємо житловий комплекс...');
+        selectedPlace = bestMatch(results, placeName, isHousingComplexResult);
+        if (selectedPlace) resultMessage = '🏢 Знайдено житловий комплекс:';
+      }
+
+      if (!selectedPlace && (explicitHealthcare || requestedHealthcare)) {
+        setStatus('🏥 Шукаємо медичний заклад...');
+        selectedPlace = findPOI(results);
+        if (selectedPlace) resultMessage = '🏥 Знайдено медичний заклад:';
+      }
 
       if (!selectedPlace) {
         setStatus(isMallQuery
