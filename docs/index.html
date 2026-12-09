@@ -1239,11 +1239,6 @@ async function adminEditMarkerText(markerId, marker, popupElement) {
 
 async function loadSharedMarkers() {
   try {
-    sharedMarkersById.forEach(function(existingMarker) {
-      if (map.hasLayer(existingMarker)) map.removeLayer(existingMarker);
-    });
-    sharedMarkersById.clear();
-
     const response = await fetch(
       MAP_API_URL + '/api/markers'
     );
@@ -1253,6 +1248,13 @@ async function loadSharedMarkers() {
     }
 
     const data = await response.json();
+
+    // Старі мітки прибираємо лише після успішного отримання нових даних.
+    // Якщо API тимчасово недоступне, вже показані мітки залишаються на карті.
+    sharedMarkersById.forEach(function(existingMarker) {
+      if (map.hasLayer(existingMarker)) map.removeLayer(existingMarker);
+    });
+    sharedMarkersById.clear();
 
     const params = new URLSearchParams(window.location.search);
 
