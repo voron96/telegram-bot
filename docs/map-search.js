@@ -1654,7 +1654,12 @@ async function searchAddress() {
 
   function showSelectedPlace(item, message) {
     if (typeof adminModeActive !== 'undefined' && adminModeActive) {
-      selectAdminSearchLocation(item);
+      if (mode === 'admin_marker') {
+        choosePlace(item.lat, item.lon, item.label || 'Знайдене місце');
+        setStatus('Знайдено місце. Пересуньте мітку за потреби та натисніть зелену галочку.');
+      } else {
+        selectAdminSearchLocation(item);
+      }
       return;
     }
 
