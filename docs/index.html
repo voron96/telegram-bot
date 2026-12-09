@@ -1237,6 +1237,11 @@ async function adminEditMarkerText(markerId, marker, popupElement) {
 
 async function loadSharedMarkers() {
   try {
+    sharedMarkersById.forEach(function(existingMarker) {
+      if (map.hasLayer(existingMarker)) map.removeLayer(existingMarker);
+    });
+    sharedMarkersById.clear();
+
     const response = await fetch(
       MAP_API_URL + '/api/markers'
     );
@@ -1315,7 +1320,7 @@ async function loadSharedMarkers() {
       );
       vacancyMarker._messageId = Number(marker.message_id || 0);
       vacancyMarker._messageUrl = Number(marker.is_manual || 0) === 1 && Number(marker.message_id || 0) > 0
-        ? 'https://t.me/c/' + String(Math.abs(-1002190311306)).slice(3) + '/' + encodeURIComponent(marker.message_id)
+        ? 'https://t.me/c/2190311306/' + encodeURIComponent(marker.message_id)
         : '';
       vacancyMarker._markerText = marker.text || '';
       sharedMarkersById.set(String(marker.id), vacancyMarker);
