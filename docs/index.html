@@ -492,6 +492,15 @@ adminAttachMarkerButton.addEventListener('click', async function(event) {
     if (marker) {
       marker._messageId = Number(result.message_id);
       marker._messageUrl = result.message_url;
+      marker.bindPopup(
+        '<b>📍 Ручна мітка</b><br><div class="marker-text">' +
+        escapeHTML(marker._markerText || '') +
+        '</div><br>' +
+        '<button type="button" class="admin-edit-marker" style="display:none;margin:3px;padding:8px 12px;background:#2563eb;color:white;border:0;border-radius:8px;">✏️ Редагувати текст</button>' +
+        '<button type="button" class="admin-delete-marker" style="display:none;margin:3px;padding:8px 12px;background:#c62828;color:white;border:0;border-radius:8px;">🗑 Видалити мітку</button>' +
+        '<a class="open-vacancy-link" href="' + result.message_url + '">Відкрити оголошення</a>'
+      );
+      marker.openPopup();
     }
     updateAdminToolbarForMarker(marker || null);
     setStatus('✅ Мітку прив’язано. Під оголошенням у групі з’явилася кнопка перегляду карти.');
