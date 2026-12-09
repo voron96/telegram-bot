@@ -1376,7 +1376,9 @@ async function initializeTelegramMode() {
         addressInput.placeholder = 'Бот визначає адресу з оголошення...';
       }
 
-      if (result.coordinates_ready &&
+      if (addressInputEditedByUser) {
+        setStatus('Ви змінили адресу. Автоматичні координати початкової адреси не застосовуємо. Натисніть пошук для нової адреси.');
+      } else if (result.coordinates_ready &&
           Number.isFinite(Number(result.latitude)) &&
           Number.isFinite(Number(result.longitude))) {
         choosePlace(Number(result.latitude), Number(result.longitude),
