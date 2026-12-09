@@ -167,6 +167,18 @@ button:disabled {
   white-space: nowrap;
 }
 
+#adminTools {
+  display: none;
+  gap: 7px;
+  flex-direction: column;
+}
+
+#adminTools button {
+  width: 100%;
+  min-height: 42px;
+  font-size: 13px;
+}
+
 #searchPanel {
   position: absolute;
   top: 62px;
@@ -277,6 +289,12 @@ button:disabled {
   <button id="cancelButton" class="cancel-button" type="button">
     Скасувати
   </button>
+
+  <div id="adminTools">
+    <button id="adminAddMarkerButton" type="button">➕ Додати мітку</button>
+    <button id="adminAttachMarkerButton" type="button" style="display:none;">📎 Прив'язати мітку до оголошення</button>
+    <button id="adminPreviewMarkerButton" type="button" style="display:none;">🗺 Переглянути оголошення</button>
+  </div>
 </div>
 
 <script src="./leaflet.js"></script>
@@ -328,6 +346,11 @@ const saveButton = document.getElementById('saveButton');
 const cancelButton = document.getElementById('cancelButton');
 
 const modeLabel = document.getElementById('modeLabel');
+const footer = document.querySelector('.footer');
+const adminTools = document.getElementById('adminTools');
+const adminAddMarkerButton = document.getElementById('adminAddMarkerButton');
+const adminAttachMarkerButton = document.getElementById('adminAttachMarkerButton');
+const adminPreviewMarkerButton = document.getElementById('adminPreviewMarkerButton');
 const menuButton = document.getElementById('menuButton');
 const mapMenu = document.getElementById('mapMenu');
 const menuGpsButton = document.getElementById('menuGpsButton');
@@ -409,6 +432,12 @@ menuAdminButton.addEventListener('click', async function(event) {
 
     adminSessionToken = result.session;
     adminModeActive = true;
+    footer.style.display = 'block';
+    adminTools.style.display = 'flex';
+    gpsButton.style.display = 'none';
+    homeButton.style.display = 'none';
+    saveButton.style.display = 'none';
+    cancelButton.style.display = 'none';
     // Якщо картка мітки вже відкрита, показуємо в ній адмінську кнопку без повторного відкриття.
     sharedMarkersById.forEach(function(marker) {
       const popupElement = marker.getPopup && marker.getPopup()
@@ -423,6 +452,72 @@ menuAdminButton.addEventListener('click', async function(event) {
   } catch (error) {
     setStatus(error.message || 'Помилка входу в режим бога.');
   }
+});
+
+adminAddMarkerButton.addEventListener('click', function(event) {
+  event.stopPropagation();
+  if (!adminModeActive) return;
+  clearTemporaryMarker();
+  adminSelectedMarkerId = null;
+  updateAdminToolbarForMarker(null);
+  adminTools.style.display = 'none';
+  saveButton.style.display = 'block';
+  cancelButton.style.display = 'block';
+  footer.style.display = 'block';
+  setMode('admin_marker');
+  searchPanel.style.display = 'block';
+  setStatus('➕ Знайдіть адресу або торкніться карти, щоб поставити нову мітку. Пересуньте її та підтвердіть зеленою галочкою.');
+});
+
+adminAttachMarkerButton.addEventListener('click', async function(event) {
+  event.stopPropagation();
+  if (!adminModeActive || !adminSelectedMarkerId) return;
+  const messageLink = window.prompt('Вставте посилання на конкретний допис у Telegram (група або канал → Копіювати посилання):');
+  if (messageLink === null || !messageLink.trim()) return;
+  setStatus('Прив’язуємо мітку до повідомлення...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/attach-marker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        session: adminSessionToken,
+        marker_id: adminSelectedMarkerId,
+        message_link: messageLink.trim()
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Не вдалося прив’язати мітку.');
+    const marker = sharedMarkersById.get(String(adminSelectedMarkerId));
+    if (marker) {
+      marker._messageId = Number(result.message_id);
+      marker._messageUrl = result.message_url;
+      marker.bindPopup(
+        '<b>📍 Ручна мітка</b><br><div class="marker-text">' +
+        escapeHTML(marker._markerText || '') +
+        '</div><br>' +
+        '<button type="button" class="admin-edit-marker" style="display:none;margin:3px;padding:8px 12px;background:#2563eb;color:white;border:0;border-radius:8px;">✏️ Редагувати текст</button>' +
+        '<button type="button" class="admin-delete-marker" style="display:none;margin:3px;padding:8px 12px;background:#c62828;color:white;border:0;border-radius:8px;">🗑 Видалити мітку</button>' +
+        '<a class="open-vacancy-link" href="' + result.message_url + '">Відкрити оголошення</a>'
+      );
+      marker.openPopup();
+    }
+    updateAdminToolbarForMarker(marker || null);
+    setStatus(result.reply_posted
+      ? '✅ Посилання збережено. Під дописом у нашій групі додано кнопку карти.'
+      : '✅ Індивідуальне посилання збережено. Натискайте «Відкрити оголошення» в картці мітки. Для чужих чатів бот не додає кнопку під дописом.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка прив’язки мітки.');
+  }
+});
+
+adminPreviewMarkerButton.addEventListener('click', function(event) {
+  event.stopPropagation();
+  const marker = sharedMarkersById.get(String(adminSelectedMarkerId));
+  if (!marker || !marker._messageId) return;
+  const url = marker._messageUrl || ('https://t.me/kiev_part_time_job/' + encodeURIComponent(marker._messageId));
+  if (tg && typeof tg.openTelegramLink === 'function') tg.openTelegramLink(url);
+  else window.open(url, '_blank');
 });
 
 searchPanel.addEventListener('click', function(event) {
@@ -638,6 +733,12 @@ function setMode(newMode) {
 
     modeLabel.style.display = 'block';
 
+  } else if (mode === 'admin_marker') {
+    modeLabel.textContent =
+      '📍 Створення нової мітки адміністратора';
+
+    modeLabel.style.display = 'block';
+
   } else {
     modeLabel.style.display = 'none';
   }
@@ -737,7 +838,7 @@ map.on('moveend', function() {
 
   // Ручне встановлення позначки на карті
 map.on('click', function(e) {
-  if (mode !== 'home' && mode !== 'vacancy') {
+  if (mode !== 'home' && mode !== 'vacancy' && !(mode === 'admin_marker' && adminModeActive)) {
     return;
   }
 
@@ -754,7 +855,7 @@ map.on('click', function(e) {
 
 function choosePlace(lat, lon, label) {
   // У режимі перегляду забороняємо встановлювати мітки
-  if (mode !== 'home' && mode !== 'vacancy') {
+  if (mode !== 'home' && mode !== 'vacancy' && !(mode === 'admin_marker' && adminModeActive)) {
     setStatus('👁️ Режим перегляду. Додавати позначки вам не дозволено.');
     return;
   }
@@ -841,19 +942,23 @@ function choosePlace(lat, lon, label) {
 
     temporaryMarker = L.marker([lat, lon], {
       icon: markerIcon,
-      draggable: mode === 'vacancy'
+      draggable: mode === 'vacancy' || mode === 'admin_marker'
     }).addTo(map);
 
-    if (mode === 'vacancy') {
+    if (mode === 'vacancy' || mode === 'admin_marker') {
       temporaryMarker.on('dragend', function(event) {
         const position = event.target.getLatLng();
         selectedPlace.lat = position.lat;
         selectedPlace.lon = position.lng;
-        logMapEvent('vacancy_marker_dragged', {
-          lat: position.lat,
-          lon: position.lng
-        });
-        scheduleVacancyAutoSave();
+        if (mode === 'vacancy') {
+          logMapEvent('vacancy_marker_dragged', {
+            lat: position.lat,
+            lon: position.lng
+          });
+          scheduleVacancyAutoSave();
+        } else {
+          setStatus('Мітку пересунуто. Натисніть зелену галочку для збереження.');
+        }
       });
     }
 
@@ -944,6 +1049,14 @@ function clearAdminMode() {
   sharedMarkersById.forEach(function(marker) {
     if (marker.dragging) marker.dragging.disable();
   });
+  if (mode === 'admin_marker') {
+    clearTemporaryMarker();
+    setMode('view');
+  }
+  adminTools.style.display = 'none';
+  footer.style.display = 'none';
+  adminAttachMarkerButton.style.display = 'none';
+  adminPreviewMarkerButton.style.display = 'none';
 }
 
 window.addEventListener('pagehide', clearAdminMode);
@@ -1036,6 +1149,94 @@ function selectAdminSearchLocation(item) {
 }
 
 
+
+function updateAdminToolbarForMarker(marker) {
+  if (!adminModeActive || !marker) {
+    adminAttachMarkerButton.style.display = 'none';
+    adminPreviewMarkerButton.style.display = 'none';
+    return;
+  }
+  if (Number(marker._messageId || 0) > 0) {
+    adminAttachMarkerButton.style.display = 'none';
+    adminPreviewMarkerButton.style.display = 'block';
+  } else {
+    adminAttachMarkerButton.style.display = 'block';
+    adminPreviewMarkerButton.style.display = 'none';
+  }
+}
+
+async function adminCreateManualMarker() {
+  if (!adminModeActive || !adminSessionToken || !selectedPlace) {
+    setStatus('Спочатку увійдіть у режим Адмін та виберіть місце на карті.');
+    return;
+  }
+  const markerText = window.prompt('Введіть текст, який буде показаний на мітці:', selectedPlace.label || '');
+  if (markerText === null || !markerText.trim()) return;
+
+  setStatus('Зберігаємо нову мітку...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/create-marker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        session: adminSessionToken,
+        lat: selectedPlace.lat,
+        lon: selectedPlace.lon,
+        label: selectedPlace.label || 'Ручна мітка',
+        text: markerText.trim()
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Не вдалося створити мітку.');
+
+    const createdMarkerId = String(result.marker_id);
+    clearTemporaryMarker();
+    setMode('view');
+    searchPanel.style.display = 'none';
+    await loadSharedMarkers();
+    adminSelectedMarkerId = createdMarkerId;
+    const marker = sharedMarkersById.get(createdMarkerId);
+    updateAdminToolbarForMarker(marker || null);
+    adminTools.style.display = 'flex';
+    saveButton.style.display = 'none';
+    cancelButton.style.display = 'none';
+    footer.style.display = 'block';
+    if (marker) marker.openPopup();
+    setStatus('✅ Ручну мітку створено. Тепер можна прив’язати її до повідомлення в групі.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка створення мітки.');
+  }
+}
+
+async function adminEditMarkerText(markerId, marker, popupElement) {
+  if (!adminModeActive || !adminSessionToken) return;
+  const currentText = marker._markerText || '';
+  const updatedText = window.prompt('Змініть текст оголошення на мітці:', currentText);
+  if (updatedText === null || !updatedText.trim()) return;
+  setStatus('Зберігаємо текст мітки...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/update-marker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        session: adminSessionToken,
+        marker_id: markerId,
+        text: updatedText.trim()
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Не вдалося змінити текст.');
+    marker._markerText = updatedText.trim();
+    const textNode = popupElement ? popupElement.querySelector('.marker-text') : null;
+    if (textNode) textNode.textContent = updatedText.trim();
+    setStatus('✅ Текст мітки оновлено.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка зміни тексту мітки.');
+  }
+}
+
 async function loadSharedMarkers() {
   try {
     const response = await fetch(
@@ -1047,6 +1248,13 @@ async function loadSharedMarkers() {
     }
 
     const data = await response.json();
+
+    // Старі мітки прибираємо лише після успішного отримання нових даних.
+    // Якщо API тимчасово недоступне, вже показані мітки залишаються на карті.
+    sharedMarkersById.forEach(function(existingMarker) {
+      if (map.hasLayer(existingMarker)) map.removeLayer(existingMarker);
+    });
+    sharedMarkersById.clear();
 
     const params = new URLSearchParams(window.location.search);
 
@@ -1114,11 +1322,18 @@ async function loadSharedMarkers() {
         Number(marker.latitude),
         Number(marker.longitude)
       );
+      vacancyMarker._messageId = Number(marker.message_id || 0);
+      vacancyMarker._messageUrl = marker.target_url ||
+        (Number(marker.is_manual || 0) === 1 && Number(marker.message_id || 0) > 0
+          ? 'https://t.me/c/2190311306/' + encodeURIComponent(marker.message_id)
+          : '');
+      vacancyMarker._markerText = marker.text || '';
       sharedMarkersById.set(String(marker.id), vacancyMarker);
 
       vacancyMarker.on('click', function() {
         if (!adminModeActive) return;
         adminSelectedMarkerId = String(marker.id);
+        updateAdminToolbarForMarker(vacancyMarker);
         sharedMarkersById.forEach(function(otherMarker, otherId) {
           if (!otherMarker.dragging) return;
           if (otherId === String(marker.id)) otherMarker.dragging.enable();
@@ -1133,24 +1348,37 @@ async function loadSharedMarkers() {
         adminMoveSelectedMarker(point.lat, point.lng, 'Переміщення вручну');
       });
 
-      const vacancyUrl =
-        'https://t.me/kiev_part_time_job/' +
-        encodeURIComponent(marker.message_id);
+      const vacancyUrl = marker.target_url ||
+        ('https://t.me/kiev_part_time_job/' + encodeURIComponent(marker.message_id));
 
       vacancyMarker.bindPopup(
-        (isClosed
-          ? '<b>❌ Вакансія не актуальна</b><br>'
-          : '<b>📍 Вакансія</b><br>') +
-        escapeHTML(marker.text) +
-        '<br><br>' +
-        '<button type="button" class="admin-delete-marker" style="display:none;margin-top:8px;padding:8px 12px;background:#c62828;color:white;border:0;border-radius:8px;">🗑 Видалити мітку</button>' +
-        '<a class="open-vacancy-link" href="' +
-        vacancyUrl +
-        '">Відкрити оголошення</a>'
+        (Number(marker.message_id || 0) > 0
+          ? (isClosed ? '<b>❌ Вакансія не актуальна</b><br>' : '<b>📍 Вакансія</b><br>')
+          : '<b>📍 Ручна мітка</b><br>') +
+        '<div class="marker-text">' + escapeHTML(marker.text) + '</div>' +
+        '<br>' +
+        '<button type="button" class="admin-edit-marker" style="display:none;margin:3px;padding:8px 12px;background:#2563eb;color:white;border:0;border-radius:8px;">✏️ Редагувати текст</button>' +
+        '<button type="button" class="admin-delete-marker" style="display:none;margin:3px;padding:8px 12px;background:#c62828;color:white;border:0;border-radius:8px;">🗑 Видалити мітку</button>' +
+        (Number(marker.message_id || 0) > 0
+          ? '<a class="open-vacancy-link" href="' + vacancyUrl + '">Відкрити оголошення</a>'
+          : '')
       );
 
       vacancyMarker.on('popupopen', function(event) {
-        const deleteButton = event.popup.getElement().querySelector('.admin-delete-marker');
+        const popupElement = event.popup.getElement();
+        const editButton = popupElement.querySelector('.admin-edit-marker');
+        if (editButton) {
+          editButton.style.display = adminModeActive ? 'inline-block' : 'none';
+          editButton.onclick = function(clickEvent) {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+            adminSelectedMarkerId = String(marker.id);
+            updateAdminToolbarForMarker(vacancyMarker);
+            adminEditMarkerText(marker.id, vacancyMarker, popupElement);
+          };
+        }
+
+        const deleteButton = popupElement.querySelector('.admin-delete-marker');
         if (deleteButton) {
           deleteButton.style.display = adminModeActive ? 'inline-block' : 'none';
           deleteButton.onclick = function(clickEvent) {
@@ -1161,9 +1389,7 @@ async function loadSharedMarkers() {
           };
         }
 
-        const link = event.popup
-          .getElement()
-          .querySelector('.open-vacancy-link');
+        const link = popupElement.querySelector('.open-vacancy-link');
 
         if (!link) return;
 
@@ -1347,6 +1573,11 @@ async function saveSelectedPlace(source) {
     return;
   }
 
+  if (mode === 'admin_marker') {
+    await adminCreateManualMarker();
+    return;
+  }
+
   if (mode === 'vacancy') {
     if (!tg) {
       setStatus('Відкрийте карту через Telegram.');
@@ -1460,6 +1691,13 @@ saveButton.addEventListener('click', function() {
 cancelButton.addEventListener('click', function() {
   clearTemporaryMarker();
   setMode('view');
+
+  if (adminModeActive) {
+    adminTools.style.display = 'flex';
+    saveButton.style.display = 'none';
+    cancelButton.style.display = 'none';
+    footer.style.display = 'block';
+  }
 
   setStatus('Зміни скасовано. Збережена позначка не змінена.');
 });
