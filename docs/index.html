@@ -1095,15 +1095,19 @@ async function loadSharedMarkers() {
             Number(marker.latitude),
             Number(marker.longitude)
           ],
-          { icon: closedIcon }
+          { icon: closedIcon, draggable: true }
         ).addTo(map);
 
       } else {
         vacancyMarker = L.marker([
           Number(marker.latitude),
           Number(marker.longitude)
-        ]).addTo(map);
+        ], { draggable: true }).addTo(map);
       }
+
+      // Leaflet створює dragging-handler лише для draggable:true.
+      // Вимикаємо його одразу; увімкнеться тільки у вибраної мітки в режимі Адмін.
+      if (vacancyMarker.dragging) vacancyMarker.dragging.disable();
 
       vacancyMarker._adminSavedLatLng = L.latLng(
         Number(marker.latitude),
