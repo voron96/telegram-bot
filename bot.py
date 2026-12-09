@@ -26,7 +26,7 @@ import secrets
 import hmac
 import hashlib
 import math
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlparse
 from aiohttp import web
 from datetime import datetime, timedelta
 
@@ -795,6 +795,188 @@ async def admin_move_marker(request):
             {"error": "Помилка переміщення мітки"},
             status=500
         )
+
+
+# ================= РУЧНІ МІТКИ АДМІНІСТРАТОРА =================
+
+def verify_map_admin_session(data):
+    user = verify_webapp_data(data.get("initData", ""))
+    if not user:
+        return None, "Не вдалося перевірити Telegram", 403
+
+    admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
+    if str(user.get("id")) != admin_id:
+        return None, "Доступ заборонено", 403
+
+    session_token = str(data.get("session", ""))
+    session = map_admin_sessions.get(session_token)
+    if not session or session[0] != int(user["id"]):
+        return None, "Потрібно знову ввести пароль", 403
+
+    if datetime.utcnow() > session[1]:
+        map_admin_sessions.pop(session_token, None)
+        return None, "Час авторизації минув", 403
+
+    return user, None, 200
+
+
+async def admin_create_manual_marker(request):
+    try:
+        data = await request.json()
+        user, error, status = verify_map_admin_session(data)
+        if error:
+            return web.json_response({"error": error}, status=status)
+
+        latitude = float(data.get("lat"))
+        longitude = float(data.get("lon"))
+        label = str(data.get("label", "Ручна мітка"))[:200].strip()
+        marker_text = str(data.get("text", label))[:3000].strip()
+
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            return web.json_response({"error": "Некоректні координати"}, status=400)
+        if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
+            return web.json_response({"error": "Місце має бути в межах Києва та області"}, status=400)
+        if not marker_text:
+            return web.json_response({"error": "Введіть текст для мітки"}, status=400)
+
+        created = datetime.utcnow()
+        expires = created + timedelta(days=3650)
+
+        with sqlite3.connect(MAP_DB) as db:
+            cursor = db.execute("""
+                INSERT INTO vacancy_markers
+                (user_id, chat_id, message_id, text, latitude, longitude,
+                 label, created_at, expires_at, button_message_id, is_closed)
+                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, 0)
+            """, (
+                int(user["id"]), CHAT_ID, marker_text, latitude, longitude,
+                label or "Ручна мітка", created.isoformat(), expires.isoformat()
+            ))
+            marker_id = cursor.lastrowid
+
+        return web.json_response({"success": True, "marker_id": marker_id})
+    except (TypeError, ValueError):
+        return web.json_response({"error": "Некоректні координати"}, status=400)
+    except Exception as error:
+        print("ADMIN CREATE MANUAL MARKER ERROR:", repr(error))
+        return web.json_response({"error": "Не вдалося створити мітку"}, status=500)
+
+
+async def admin_update_manual_marker(request):
+    try:
+        data = await request.json()
+        user, error, status = verify_map_admin_session(data)
+        if error:
+            return web.json_response({"error": error}, status=status)
+
+        marker_id = int(data.get("marker_id", 0))
+        marker_text = str(data.get("text", ""))[:3000].strip()
+        if marker_id <= 0 or not marker_text:
+            return web.json_response({"error": "Вкажіть мітку та текст"}, status=400)
+
+        with sqlite3.connect(MAP_DB) as db:
+            cursor = db.execute("""
+                UPDATE vacancy_markers
+                SET text = ?
+                WHERE id = ?
+            """, (marker_text, marker_id))
+            if cursor.rowcount == 0:
+                return web.json_response({"error": "Мітку не знайдено"}, status=404)
+
+        return web.json_response({"success": True})
+    except (TypeError, ValueError):
+        return web.json_response({"error": "Некоректні дані"}, status=400)
+    except Exception as error:
+        print("ADMIN UPDATE MANUAL MARKER ERROR:", repr(error))
+        return web.json_response({"error": "Не вдалося змінити текст мітки"}, status=500)
+
+
+async def admin_attach_manual_marker(request):
+    try:
+        data = await request.json()
+        user, error, status = verify_map_admin_session(data)
+        if error:
+            return web.json_response({"error": error}, status=status)
+
+        marker_id = int(data.get("marker_id", 0))
+        message_link = str(data.get("message_link", "")).strip()
+        parsed = urlparse(message_link)
+
+        if marker_id <= 0 or parsed.scheme not in ("http", "https") or parsed.netloc.lower() not in ("t.me", "www.t.me"):
+            return web.json_response({"error": "Вставте посилання на повідомлення цієї групи Telegram"}, status=400)
+
+        parts = [part for part in parsed.path.split("/") if part]
+        if len(parts) < 2:
+            return web.json_response({"error": "У посиланні не знайдено номер повідомлення"}, status=400)
+
+        try:
+            if parts[0] == "c":
+                if len(parts) < 3 or str(abs(CHAT_ID))[4:] != parts[1]:
+                    return web.json_response({"error": "Це посилання не на повідомлення потрібної групи"}, status=400)
+                message_id = int(parts[2])
+            else:
+                message_id = int(parts[-1])
+                if not map_bot:
+                    return web.json_response({"error": "Бот ще не запущений"}, status=503)
+                chat = await map_bot.get_chat(CHAT_ID)
+                expected_username = (chat.username or "").casefold()
+                if not expected_username or parts[0].lstrip("@").casefold() != expected_username:
+                    return web.json_response({"error": "Посилання має вести саме до нашої групи"}, status=400)
+        except (TypeError, ValueError, IndexError):
+            return web.json_response({"error": "Не вдалося прочитати номер повідомлення"}, status=400)
+
+        if message_id <= 0:
+            return web.json_response({"error": "Некоректний номер повідомлення"}, status=400)
+        if not map_bot:
+            return web.json_response({"error": "Бот ще не запущений"}, status=503)
+
+        with sqlite3.connect(MAP_DB) as db:
+            marker = db.execute("""
+                SELECT id FROM vacancy_markers WHERE id = ?
+            """, (marker_id,)).fetchone()
+        if not marker:
+            return web.json_response({"error": "Мітку не знайдено"}, status=404)
+
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "🗺 Переглянути оголошення на карті",
+                url=f"https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{marker_id}"
+            )
+        ]])
+
+        try:
+            linked_message = await map_bot.send_message(
+                chat_id=CHAT_ID,
+                text="🟢 PartTimeJobHub",
+                reply_to_message_id=message_id,
+                reply_markup=keyboard,
+                disable_notification=True
+            )
+        except Exception as send_error:
+            print("ADMIN ATTACH REPLY ERROR:", repr(send_error))
+            return web.json_response({
+                "error": "Не вдалося прив'язати кнопку. Перевірте посилання та чи існує повідомлення."
+            }, status=400)
+
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute("""
+                UPDATE vacancy_markers
+                SET message_id = ?, chat_id = ?, button_message_id = ?
+                WHERE id = ?
+            """, (message_id, CHAT_ID, linked_message.message_id, marker_id))
+
+        return web.json_response({
+            "success": True,
+            "message_id": message_id,
+            "button_message_id": linked_message.message_id,
+            "message_url": f"https://t.me/c/{str(abs(CHAT_ID))[4:]}/{message_id}"
+        })
+    except (TypeError, ValueError):
+        return web.json_response({"error": "Некоректні дані прив'язки"}, status=400)
+    except Exception as error:
+        print("ADMIN ATTACH MANUAL MARKER ERROR:", repr(error))
+        return web.json_response({"error": "Не вдалося прив'язати мітку"}, status=500)
+
 
 # ================= ПЕРЕВІРКА ПРАВ НА ДОДАВАННЯ МІТКИ =================
 
@@ -2977,6 +3159,36 @@ async def start_map_server():
     app.router.add_route(
         "OPTIONS",
         "/api/admin/move-marker",
+        map_options
+    )
+
+    app.router.add_post(
+        "/api/admin/create-marker",
+        admin_create_manual_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/create-marker",
+        map_options
+    )
+
+    app.router.add_post(
+        "/api/admin/update-marker",
+        admin_update_manual_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/update-marker",
+        map_options
+    )
+
+    app.router.add_post(
+        "/api/admin/attach-marker",
+        admin_attach_manual_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/attach-marker",
         map_options
     )
 
