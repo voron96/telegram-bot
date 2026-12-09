@@ -2405,6 +2405,18 @@ async def find_location_in_announcement(text):
             )
             if re.search(station_pattern, normalized_line):
                 add(fallback_candidates, "metro", station)
+
+        # Російський варіант написання станції «Дорогожичі».
+        # Нормалізуємо лише цю відому назву, не змінюючи інші слова оголошення.
+        metro_aliases = {
+            "дорогожичи": "Дорогожичі"
+        }
+        for alias, station in metro_aliases.items():
+            alias_pattern = (
+                r"(?<!\\w)" + re.escape(norm(alias)) + r"(?!\\w)"
+            )
+            if re.search(alias_pattern, normalized_line):
+                add(fallback_candidates, "metro", station)
         
         # 5. Відомі орієнтири, помилкові назви та ЖК
 
