@@ -717,6 +717,79 @@ async def admin_delete_marker(request):
             status=500
         )
 
+
+# Переміщення спільної мітки в режимі бога
+async def admin_move_marker(request):
+    try:
+        data = await request.json()
+        user = verify_webapp_data(data.get("initData", ""))
+
+        if not user:
+            return web.json_response(
+                {"error": "Не вдалося перевірити Telegram"},
+                status=403
+            )
+
+        admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
+        if str(user.get("id")) != admin_id:
+            return web.json_response(
+                {"error": "Доступ заборонено"},
+                status=403
+            )
+
+        session_token = str(data.get("session", ""))
+        session = map_admin_sessions.get(session_token)
+
+        if not session or session[0] != int(user["id"]):
+            return web.json_response(
+                {"error": "Потрібно знову ввести пароль"},
+                status=403
+            )
+
+        if datetime.utcnow() > session[1]:
+            map_admin_sessions.pop(session_token, None)
+            return web.json_response(
+                {"error": "Час авторизації минув"},
+                status=403
+            )
+
+        marker_id = int(data.get("marker_id", 0))
+        latitude = float(data.get("lat"))
+        longitude = float(data.get("lon"))
+
+        if marker_id <= 0 or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            return web.json_response(
+                {"error": "Некоректні дані мітки"},
+                status=400
+            )
+
+        with sqlite3.connect(MAP_DB) as db:
+            cursor = db.execute("""
+                UPDATE vacancy_markers
+                SET latitude = ?, longitude = ?
+                WHERE id = ?
+            """, (latitude, longitude, marker_id))
+
+            if cursor.rowcount == 0:
+                return web.json_response(
+                    {"error": "Мітку не знайдено"},
+                    status=404
+                )
+
+        return web.json_response({"success": True})
+
+    except (TypeError, ValueError):
+        return web.json_response(
+            {"error": "Некоректні координати"},
+            status=400
+        )
+    except Exception as error:
+        print("ADMIN MOVE ERROR:", error)
+        return web.json_response(
+            {"error": "Помилка переміщення мітки"},
+            status=500
+        )
+
 # ================= ПЕРЕВІРКА ПРАВ НА ДОДАВАННЯ МІТКИ =================
 
 async def check_map_request_access(request):
@@ -2888,6 +2961,16 @@ async def start_map_server():
     app.router.add_route(
         "OPTIONS",
         "/api/admin/delete-marker",
+        map_options
+    )
+
+    app.router.add_post(
+        "/api/admin/move-marker",
+        admin_move_marker
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/admin/move-marker",
         map_options
     )
 
