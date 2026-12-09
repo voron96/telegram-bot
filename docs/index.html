@@ -472,7 +472,7 @@ adminAddMarkerButton.addEventListener('click', function(event) {
 adminAttachMarkerButton.addEventListener('click', async function(event) {
   event.stopPropagation();
   if (!adminModeActive || !adminSelectedMarkerId) return;
-  const messageLink = window.prompt('Вставте посилання на повідомлення в групі (Telegram → Копіювати посилання):');
+  const messageLink = window.prompt('Вставте посилання на конкретний допис у Telegram (група або канал → Копіювати посилання):');
   if (messageLink === null || !messageLink.trim()) return;
   setStatus('Прив’язуємо мітку до повідомлення...');
   try {
