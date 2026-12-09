@@ -880,6 +880,161 @@ loadHomeMarker();
 
 const MAP_API_URL = 'https://telegram-bot-production-b3fe24ca.up.railway.app';
 
+// Сесія режиму бога зберігається лише в пам'яті сторінки.
+// Після закриття Mini App токен зникає — пароль потрібен знову.
+let adminSessionToken = null;
+let adminModeActive = false;
+let adminSelectedMarkerId = null;
+const sharedMarkersById = new Map();
+
+function clearAdminMode() {
+  adminSessionToken = null;
+  adminModeActive = false;
+  adminSelectedMarkerId = null;
+  sharedMarkersById.forEach(function(marker) {
+    if (marker.dragging) marker.dragging.disable();
+  });
+}
+
+window.addEventListener('pagehide', clearAdminMode);
+
+menuAdminButton.addEventListener('click', async function(event) {
+  event.stopPropagation();
+  mapMenu.style.display = 'none';
+  menuButton.textContent = '+';
+
+  if (adminModeActive) {
+    clearAdminMode();
+    setStatus('Режим бога вимкнено.');
+    return;
+  }
+
+  if (!tg || !tg.initData) {
+    setStatus('Відкрийте карту через Telegram, щоб увійти в режим бога.');
+    return;
+  }
+
+  const password = window.prompt('Введіть пароль адміністратора:');
+  if (password === null || !password.trim()) return;
+
+  setStatus('Перевіряємо пароль адміністратора...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: tg.initData, password: password })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Не вдалося увійти в режим бога.');
+    }
+
+    adminSessionToken = result.session;
+    adminModeActive = true;
+    // Якщо картка мітки вже відкрита, показуємо в ній адмінську кнопку без повторного відкриття.
+    sharedMarkersById.forEach(function(marker) {
+      const popupElement = marker.getPopup && marker.getPopup()
+        ? marker.getPopup().getElement()
+        : null;
+      const deleteButton = popupElement
+        ? popupElement.querySelector('.admin-delete-marker')
+        : null;
+      if (deleteButton) deleteButton.style.display = 'inline-block';
+    });
+    setStatus('🔐 РЕЖИМ БОГА УВІМКНЕНО. Натисніть на мітку, щоб перемістити її, знайти нове місце або видалити.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка входу в режим бога.');
+  }
+});
+
+async function adminMoveSelectedMarker(lat, lon, placeLabel) {
+  if (!adminModeActive || !adminSessionToken || !adminSelectedMarkerId) {
+    setStatus('Спочатку увійдіть через «Адмін» і виберіть мітку.');
+    return;
+  }
+  if (!isInsideRegion(lat, lon)) {
+    setStatus('Нове місце має бути в межах Києва та області.');
+    return;
+  }
+
+  const marker = sharedMarkersById.get(String(adminSelectedMarkerId));
+  if (!marker) {
+    setStatus('Мітку не знайдено на карті. Оновіть карту.');
+    return;
+  }
+
+  setStatus('Зберігаємо нове розташування мітки...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/move-marker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        session: adminSessionToken,
+        marker_id: adminSelectedMarkerId,
+        lat: lat,
+        lon: lon
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      if (response.status === 403) clearAdminMode();
+      throw new Error(result.error || 'Не вдалося перемістити мітку.');
+    }
+
+    marker.setLatLng([lat, lon]);
+    marker._adminSavedLatLng = L.latLng(lat, lon);
+    map.setView([lat, lon], 17);
+    setStatus('✅ Мітку переміщено. Нове місце збережено для всіх.');
+  } catch (error) {
+    if (marker._adminSavedLatLng) {
+      marker.setLatLng(marker._adminSavedLatLng);
+    }
+    setStatus(error.message || 'Помилка збереження нового місця.');
+  }
+}
+
+async function adminDeleteSelectedMarker() {
+  if (!adminModeActive || !adminSessionToken || !adminSelectedMarkerId) return;
+  if (!window.confirm('Видалити цю мітку з карти? Дія незворотна.')) return;
+
+  const markerId = String(adminSelectedMarkerId);
+  const marker = sharedMarkersById.get(markerId);
+  setStatus('Видаляємо мітку...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/delete-marker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: tg.initData,
+        session: adminSessionToken,
+        marker_id: markerId
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      if (response.status === 403) clearAdminMode();
+      throw new Error(result.error || 'Не вдалося видалити мітку.');
+    }
+
+    if (marker) map.removeLayer(marker);
+    sharedMarkersById.delete(markerId);
+    adminSelectedMarkerId = null;
+    setStatus('✅ Мітку видалено з карти та бази даних.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка видалення мітки.');
+  }
+}
+
+function selectAdminSearchLocation(item) {
+  if (!adminModeActive || !adminSelectedMarkerId) {
+    setStatus('Спочатку увійдіть через «Адмін» і натисніть на мітку, яку потрібно змінити.');
+    return;
+  }
+  adminMoveSelectedMarker(Number(item.lat), Number(item.lon), item.label || 'Знайдене місце');
+}
+
+
 async function loadSharedMarkers() {
   try {
     const response = await fetch(
@@ -950,6 +1105,29 @@ async function loadSharedMarkers() {
         ]).addTo(map);
       }
 
+      vacancyMarker._adminSavedLatLng = L.latLng(
+        Number(marker.latitude),
+        Number(marker.longitude)
+      );
+      sharedMarkersById.set(String(marker.id), vacancyMarker);
+
+      vacancyMarker.on('click', function() {
+        if (!adminModeActive) return;
+        adminSelectedMarkerId = String(marker.id);
+        sharedMarkersById.forEach(function(otherMarker, otherId) {
+          if (!otherMarker.dragging) return;
+          if (otherId === String(marker.id)) otherMarker.dragging.enable();
+          else otherMarker.dragging.disable();
+        });
+        setStatus('Вибрано мітку №' + marker.id + '. Перетягніть її або відкрийте «Пошук» і знайдіть нову адресу. Для видалення відкрийте картку мітки.');
+      });
+
+      vacancyMarker.on('dragend', function(event) {
+        if (!adminModeActive || adminSelectedMarkerId !== String(marker.id)) return;
+        const point = event.target.getLatLng();
+        adminMoveSelectedMarker(point.lat, point.lng, 'Переміщення вручну');
+      });
+
       const vacancyUrl =
         'https://t.me/kiev_part_time_job/' +
         encodeURIComponent(marker.message_id);
@@ -960,12 +1138,24 @@ async function loadSharedMarkers() {
           : '<b>📍 Вакансія</b><br>') +
         escapeHTML(marker.text) +
         '<br><br>' +
+        '<button type="button" class="admin-delete-marker" style="display:none;margin-top:8px;padding:8px 12px;background:#c62828;color:white;border:0;border-radius:8px;">🗑 Видалити мітку</button>' +
         '<a class="open-vacancy-link" href="' +
         vacancyUrl +
         '">Відкрити оголошення</a>'
       );
 
       vacancyMarker.on('popupopen', function(event) {
+        const deleteButton = event.popup.getElement().querySelector('.admin-delete-marker');
+        if (deleteButton) {
+          deleteButton.style.display = adminModeActive ? 'inline-block' : 'none';
+          deleteButton.onclick = function(clickEvent) {
+            clickEvent.preventDefault();
+            clickEvent.stopPropagation();
+            adminSelectedMarkerId = String(marker.id);
+            adminDeleteSelectedMarker();
+          };
+        }
+
         const link = event.popup
           .getElement()
           .querySelector('.open-vacancy-link');
