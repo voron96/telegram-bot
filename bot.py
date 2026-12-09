@@ -2413,7 +2413,7 @@ async def find_location_in_announcement(text):
         }
         for alias, station in metro_aliases.items():
             alias_pattern = (
-                r"(?<!\\w)" + re.escape(norm(alias)) + r"(?!\\w)"
+                r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
             )
             if re.search(alias_pattern, normalized_line):
                 add(fallback_candidates, "metro", station)
