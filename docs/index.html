@@ -503,7 +503,9 @@ adminAttachMarkerButton.addEventListener('click', async function(event) {
       marker.openPopup();
     }
     updateAdminToolbarForMarker(marker || null);
-    setStatus('✅ Мітку прив’язано. Під оголошенням у групі з’явилася кнопка перегляду карти.');
+    setStatus(result.reply_posted
+      ? '✅ Посилання збережено. Під дописом у нашій групі додано кнопку карти.'
+      : '✅ Індивідуальне посилання збережено. Натискайте «Відкрити оголошення» в картці мітки. Для чужих чатів бот не додає кнопку під дописом.');
   } catch (error) {
     setStatus(error.message || 'Помилка прив’язки мітки.');
   }
@@ -1319,9 +1321,10 @@ async function loadSharedMarkers() {
         Number(marker.longitude)
       );
       vacancyMarker._messageId = Number(marker.message_id || 0);
-      vacancyMarker._messageUrl = Number(marker.is_manual || 0) === 1 && Number(marker.message_id || 0) > 0
-        ? 'https://t.me/c/2190311306/' + encodeURIComponent(marker.message_id)
-        : '';
+      vacancyMarker._messageUrl = marker.target_url ||
+        (Number(marker.is_manual || 0) === 1 && Number(marker.message_id || 0) > 0
+          ? 'https://t.me/c/2190311306/' + encodeURIComponent(marker.message_id)
+          : '');
       vacancyMarker._markerText = marker.text || '';
       sharedMarkersById.set(String(marker.id), vacancyMarker);
 
@@ -1343,9 +1346,8 @@ async function loadSharedMarkers() {
         adminMoveSelectedMarker(point.lat, point.lng, 'Переміщення вручну');
       });
 
-      const vacancyUrl =
-        'https://t.me/kiev_part_time_job/' +
-        encodeURIComponent(marker.message_id);
+      const vacancyUrl = marker.target_url ||
+        ('https://t.me/kiev_part_time_job/' + encodeURIComponent(marker.message_id));
 
       vacancyMarker.bindPopup(
         (Number(marker.message_id || 0) > 0
