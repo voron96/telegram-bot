@@ -1653,6 +1653,11 @@ async function searchAddress() {
   // --------------------------------------------------
 
   function showSelectedPlace(item, message) {
+    if (typeof adminModeActive !== 'undefined' && adminModeActive) {
+      selectAdminSearchLocation(item);
+      return;
+    }
+
     if (mode === 'view') {
       if (searchAddress.highlight) {
         map.removeLayer(searchAddress.highlight);
