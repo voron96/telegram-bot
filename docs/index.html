@@ -314,6 +314,10 @@ if (tg) {
 // ==================================================
 
 const addressInput = document.getElementById('address');
+let addressInputEditedByUser = false;
+addressInput.addEventListener('input', function() {
+  addressInputEditedByUser = true;
+});
 const searchButton = document.getElementById('searchButton');
 const resultsBox = document.getElementById('results');
 const statusBox = document.getElementById('status');
@@ -1366,9 +1370,9 @@ async function initializeTelegramMode() {
         result.search_address || result.label || ''
       ).trim();
 
-      if (preparedSearchAddress) {
+      if (preparedSearchAddress && !addressInputEditedByUser) {
         addressInput.value = preparedSearchAddress;
-      } else {
+      } else if (!preparedSearchAddress && !addressInputEditedByUser) {
         addressInput.placeholder = 'Бот визначає адресу з оголошення...';
       }
 
@@ -1425,13 +1429,17 @@ async function pollPreparedVacancyCoordinates(requestId) {
         result.search_address || result.label || ''
       ).trim();
 
-      if (preparedSearchAddress) {
+      if (preparedSearchAddress && !addressInputEditedByUser) {
         addressInput.value = preparedSearchAddress;
       }
 
       if (result.coordinates_ready &&
           Number.isFinite(Number(result.latitude)) &&
           Number.isFinite(Number(result.longitude))) {
+        if (addressInputEditedByUser) {
+          setStatus('Ви змінили адресу. Фонові координати старої адреси не застосовуємо. Натисніть пошук для нової адреси.');
+          return;
+        }
         choosePlace(Number(result.latitude), Number(result.longitude),
           result.label || result.search_address || 'Місце вакансії');
         map.setView([Number(result.latitude), Number(result.longitude)], 18);
