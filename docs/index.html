@@ -931,6 +931,16 @@ menuAdminButton.addEventListener('click', async function(event) {
 
     adminSessionToken = result.session;
     adminModeActive = true;
+    // Якщо картка мітки вже відкрита, показуємо в ній адмінську кнопку без повторного відкриття.
+    sharedMarkersById.forEach(function(marker) {
+      const popupElement = marker.getPopup && marker.getPopup()
+        ? marker.getPopup().getElement()
+        : null;
+      const deleteButton = popupElement
+        ? popupElement.querySelector('.admin-delete-marker')
+        : null;
+      if (deleteButton) deleteButton.style.display = 'inline-block';
+    });
     setStatus('🔐 РЕЖИМ БОГА УВІМКНЕНО. Натисніть на мітку, щоб перемістити її, знайти нове місце або видалити.');
   } catch (error) {
     setStatus(error.message || 'Помилка входу в режим бога.');
