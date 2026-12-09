@@ -763,6 +763,12 @@ async def admin_move_marker(request):
                 status=400
             )
 
+        if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
+            return web.json_response(
+                {"error": "Нове місце має бути в межах Києва та області"},
+                status=400
+            )
+
         with sqlite3.connect(MAP_DB) as db:
             cursor = db.execute("""
                 UPDATE vacancy_markers
