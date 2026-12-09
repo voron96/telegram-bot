@@ -157,7 +157,8 @@ def init_map_db():
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 button_message_id INTEGER,
-                is_closed INTEGER NOT NULL DEFAULT 0
+                is_closed INTEGER NOT NULL DEFAULT 0,
+                is_manual INTEGER NOT NULL DEFAULT 0
             )
         """)
 
@@ -198,6 +199,12 @@ def init_map_db():
             db.execute("""
                 ALTER TABLE vacancy_markers
                 ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0
+            """)
+
+        if "is_manual" not in marker_columns:
+            db.execute("""
+                ALTER TABLE vacancy_markers
+                ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0
             """)
 
         pending_columns = [
@@ -846,8 +853,8 @@ async def admin_create_manual_marker(request):
             cursor = db.execute("""
                 INSERT INTO vacancy_markers
                 (user_id, chat_id, message_id, text, latitude, longitude,
-                 label, created_at, expires_at, button_message_id, is_closed)
-                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, 0)
+                 label, created_at, expires_at, button_message_id, is_closed, is_manual)
+                VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, NULL, 0, 1)
             """, (
                 int(user["id"]), CHAT_ID, marker_text, latitude, longitude,
                 label or "Ручна мітка", created.isoformat(), expires.isoformat()
@@ -911,7 +918,7 @@ async def admin_attach_manual_marker(request):
 
         try:
             if parts[0] == "c":
-                if len(parts) < 3 or str(abs(CHAT_ID))[4:] != parts[1]:
+                if len(parts) < 3 or str(abs(CHAT_ID))[3:] != parts[1]:
                     return web.json_response({"error": "Це посилання не на повідомлення потрібної групи"}, status=400)
                 message_id = int(parts[2])
             else:
@@ -961,7 +968,7 @@ async def admin_attach_manual_marker(request):
         with sqlite3.connect(MAP_DB) as db:
             db.execute("""
                 UPDATE vacancy_markers
-                SET message_id = ?, chat_id = ?, button_message_id = ?
+                SET message_id = ?, chat_id = ?, button_message_id = ?, is_manual = 1
                 WHERE id = ?
             """, (message_id, CHAT_ID, linked_message.message_id, marker_id))
 
@@ -969,7 +976,7 @@ async def admin_attach_manual_marker(request):
             "success": True,
             "message_id": message_id,
             "button_message_id": linked_message.message_id,
-            "message_url": f"https://t.me/c/{str(abs(CHAT_ID))[4:]}/{message_id}"
+            "message_url": f"https://t.me/c/{str(abs(CHAT_ID))[3:]}/{message_id}"
         })
     except (TypeError, ValueError):
         return web.json_response({"error": "Некоректні дані прив'язки"}, status=400)
@@ -1820,7 +1827,7 @@ async def get_map_markers(request):
 
         rows = db.execute("""
             SELECT id, text, latitude, longitude, label,
-                   message_id, created_at, expires_at, is_closed
+                   message_id, created_at, expires_at, is_closed, is_manual
             FROM vacancy_markers
             WHERE expires_at > ?
             ORDER BY created_at DESC
@@ -2908,6 +2915,7 @@ async def expire_vacancy_buttons(app):
                     FROM vacancy_markers
                     WHERE created_at <= ?
                     AND button_message_id IS NOT NULL
+                    AND is_manual = 0
                 """, (cutoff,)).fetchall()
 
             for marker_id, chat_id, button_message_id in rows:
