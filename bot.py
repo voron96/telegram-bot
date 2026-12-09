@@ -302,6 +302,14 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             print("AUTO LOCATION: адресу не розпізнано", request_id, flush=True)
             return
 
+        # Одразу зберігаємо розпізнаний запит, щоб Mini App показала,
+        # яку саме адресу бот зараз шукає, навіть до отримання координат.
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute(
+                "UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?",
+                (search_address, request_id)
+            )
+
         house_match = re.search(r"\s(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*,?\s*Київ$", search_address, re.IGNORECASE)
         street_query = re.sub(r"\s+\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?\s*,?\s*Київ$", "", search_address, flags=re.IGNORECASE).strip()
         latitude = longitude = None
