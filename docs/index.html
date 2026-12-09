@@ -1362,19 +1362,31 @@ async function initializeTelegramMode() {
       searchPanel.style.display = 'block';
       startVacancyAutoSaveCountdown(result.auto_save_at);
 
+      const preparedSearchAddress = String(
+        result.search_address || result.label || ''
+      ).trim();
+
+      if (preparedSearchAddress) {
+        addressInput.value = preparedSearchAddress;
+      } else {
+        addressInput.placeholder = 'Бот визначає адресу з оголошення...';
+      }
+
       if (result.coordinates_ready &&
           Number.isFinite(Number(result.latitude)) &&
           Number.isFinite(Number(result.longitude))) {
         choosePlace(Number(result.latitude), Number(result.longitude),
           result.label || result.search_address || 'Місце вакансії');
         map.setView([Number(result.latitude), Number(result.longitude)], 18);
-        setStatus('✅ Координати вже завантажено з фонового пошуку. Мітку можна пересунути та підтвердити.');
-      } else if (result.search_address) {
-        addressInput.value = result.search_address;
-        setStatus('⏳ Фоновий пошук координат ще завершується. Очікуємо результат...');
+        setStatus(
+          '🔎 Бот розпізнав: ' + (addressInput.value || 'адресу з оголошення') +
+          '. ✅ Координати завантажено. Мітку можна пересунути та підтвердити.'
+        );
+      } else if (preparedSearchAddress) {
+        setStatus('🔎 Бот шукає: ' + preparedSearchAddress + '. Очікуємо координати...');
         pollPreparedVacancyCoordinates(requestId);
       } else {
-        setStatus('⏳ Бот шукає адресу та координати у фоновому режимі. Очікуємо результат...');
+        setStatus('⏳ Бот визначає адресу з оголошення. Поле пошуку оновиться, щойно адресу буде розпізнано...');
         pollPreparedVacancyCoordinates(requestId);
       }
 
@@ -1408,14 +1420,30 @@ async function pollPreparedVacancyCoordinates(requestId) {
       });
       const result = await response.json();
       if (!response.ok || !result.success) return;
+
+      const preparedSearchAddress = String(
+        result.search_address || result.label || ''
+      ).trim();
+
+      if (preparedSearchAddress) {
+        addressInput.value = preparedSearchAddress;
+      }
+
       if (result.coordinates_ready &&
           Number.isFinite(Number(result.latitude)) &&
           Number.isFinite(Number(result.longitude))) {
         choosePlace(Number(result.latitude), Number(result.longitude),
           result.label || result.search_address || 'Місце вакансії');
         map.setView([Number(result.latitude), Number(result.longitude)], 18);
-        setStatus('✅ Фоновий пошук завершено. Координати завантажено. Мітку можна пересунути й підтвердити.');
+        setStatus(
+          '🔎 Бот розпізнав: ' + (addressInput.value || 'адресу з оголошення') +
+          '. ✅ Фоновий пошук завершено, координати завантажено. Мітку можна пересунути й підтвердити.'
+        );
         return;
+      }
+
+      if (preparedSearchAddress) {
+        setStatus('🔎 Бот шукає: ' + preparedSearchAddress + '. Очікуємо координати...');
       }
     } catch (error) {
       console.warn('Не вдалося отримати фонові координати:', error);
