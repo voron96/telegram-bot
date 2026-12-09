@@ -973,9 +973,13 @@ async function adminMoveSelectedMarker(lat, lon, placeLabel) {
     }
 
     marker.setLatLng([lat, lon]);
+    marker._adminSavedLatLng = L.latLng(lat, lon);
     map.setView([lat, lon], 17);
     setStatus('✅ Мітку переміщено. Нове місце збережено для всіх.');
   } catch (error) {
+    if (marker._adminSavedLatLng) {
+      marker.setLatLng(marker._adminSavedLatLng);
+    }
     setStatus(error.message || 'Помилка збереження нового місця.');
   }
 }
@@ -1091,6 +1095,10 @@ async function loadSharedMarkers() {
         ]).addTo(map);
       }
 
+      vacancyMarker._adminSavedLatLng = L.latLng(
+        Number(marker.latitude),
+        Number(marker.longitude)
+      );
       sharedMarkersById.set(String(marker.id), vacancyMarker);
 
       vacancyMarker.on('click', function() {
