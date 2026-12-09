@@ -460,6 +460,10 @@ adminAddMarkerButton.addEventListener('click', function(event) {
   clearTemporaryMarker();
   adminSelectedMarkerId = null;
   updateAdminToolbarForMarker(null);
+  adminTools.style.display = 'none';
+  saveButton.style.display = 'block';
+  cancelButton.style.display = 'block';
+  footer.style.display = 'block';
   setMode('admin_marker');
   searchPanel.style.display = 'block';
   setStatus('➕ Знайдіть адресу або торкніться карти, щоб поставити нову мітку. Пересуньте її та підтвердіть зеленою галочкою.');
@@ -485,7 +489,10 @@ adminAttachMarkerButton.addEventListener('click', async function(event) {
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || 'Не вдалося прив’язати мітку.');
     const marker = sharedMarkersById.get(String(adminSelectedMarkerId));
-    if (marker) marker._messageId = Number(result.message_id);
+    if (marker) {
+      marker._messageId = Number(result.message_id);
+      marker._messageUrl = result.message_url;
+    }
     updateAdminToolbarForMarker(marker || null);
     setStatus('✅ Мітку прив’язано. Під оголошенням у групі з’явилася кнопка перегляду карти.');
   } catch (error) {
@@ -497,7 +504,7 @@ adminPreviewMarkerButton.addEventListener('click', function(event) {
   event.stopPropagation();
   const marker = sharedMarkersById.get(String(adminSelectedMarkerId));
   if (!marker || !marker._messageId) return;
-  const url = 'https://t.me/kiev_part_time_job/' + encodeURIComponent(marker._messageId);
+  const url = marker._messageUrl || ('https://t.me/kiev_part_time_job/' + encodeURIComponent(marker._messageId));
   if (tg && typeof tg.openTelegramLink === 'function') tg.openTelegramLink(url);
   else window.open(url, '_blank');
 });
@@ -1180,6 +1187,10 @@ async function adminCreateManualMarker() {
     adminSelectedMarkerId = createdMarkerId;
     const marker = sharedMarkersById.get(createdMarkerId);
     updateAdminToolbarForMarker(marker || null);
+    adminTools.style.display = 'flex';
+    saveButton.style.display = 'none';
+    cancelButton.style.display = 'none';
+    footer.style.display = 'block';
     if (marker) marker.openPopup();
     setStatus('✅ Ручну мітку створено. Тепер можна прив’язати її до повідомлення в групі.');
   } catch (error) {
@@ -1294,6 +1305,9 @@ async function loadSharedMarkers() {
         Number(marker.longitude)
       );
       vacancyMarker._messageId = Number(marker.message_id || 0);
+      vacancyMarker._messageUrl = Number(marker.is_manual || 0) === 1 && Number(marker.message_id || 0) > 0
+        ? 'https://t.me/c/' + String(Math.abs(-1002190311306)).slice(3) + '/' + encodeURIComponent(marker.message_id)
+        : '';
       vacancyMarker._markerText = marker.text || '';
       sharedMarkersById.set(String(marker.id), vacancyMarker);
 
@@ -1659,6 +1673,13 @@ saveButton.addEventListener('click', function() {
 cancelButton.addEventListener('click', function() {
   clearTemporaryMarker();
   setMode('view');
+
+  if (adminModeActive) {
+    adminTools.style.display = 'flex';
+    saveButton.style.display = 'none';
+    cancelButton.style.display = 'none';
+    footer.style.display = 'block';
+  }
 
   setStatus('Зміни скасовано. Збережена позначка не змінена.');
 });
