@@ -375,6 +375,56 @@ menuSearchButton.addEventListener('click', function(event) {
   searchPanel.style.display = 'block';
 });
 
+// Обробник Адмін підключаємо одразу біля GPS і Пошуку.
+menuAdminButton.addEventListener('click', async function(event) {
+  event.stopPropagation();
+  mapMenu.style.display = 'none';
+  menuButton.textContent = '+';
+
+  if (adminModeActive) {
+    clearAdminMode();
+    setStatus('Режим бога вимкнено.');
+    return;
+  }
+
+  if (!tg || !tg.initData) {
+    setStatus('Відкрийте карту через Telegram, щоб увійти в режим бога.');
+    return;
+  }
+
+  const password = window.prompt('Введіть пароль адміністратора:');
+  if (password === null || !password.trim()) return;
+
+  setStatus('Перевіряємо пароль адміністратора...');
+  try {
+    const response = await fetch(MAP_API_URL + '/api/admin/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: tg.initData, password: password })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || 'Не вдалося увійти в режим бога.');
+    }
+
+    adminSessionToken = result.session;
+    adminModeActive = true;
+    // Якщо картка мітки вже відкрита, показуємо в ній адмінську кнопку без повторного відкриття.
+    sharedMarkersById.forEach(function(marker) {
+      const popupElement = marker.getPopup && marker.getPopup()
+        ? marker.getPopup().getElement()
+        : null;
+      const deleteButton = popupElement
+        ? popupElement.querySelector('.admin-delete-marker')
+        : null;
+      if (deleteButton) deleteButton.style.display = 'inline-block';
+    });
+    setStatus('🔐 РЕЖИМ БОГА УВІМКНЕНО. Натисніть на мітку, щоб перемістити її, знайти нове місце або видалити.');
+  } catch (error) {
+    setStatus(error.message || 'Помилка входу в режим бога.');
+  }
+});
+
 searchPanel.addEventListener('click', function(event) {
   event.stopPropagation();
 });
@@ -897,55 +947,6 @@ function clearAdminMode() {
 }
 
 window.addEventListener('pagehide', clearAdminMode);
-
-menuAdminButton.addEventListener('click', async function(event) {
-  event.stopPropagation();
-  mapMenu.style.display = 'none';
-  menuButton.textContent = '+';
-
-  if (adminModeActive) {
-    clearAdminMode();
-    setStatus('Режим бога вимкнено.');
-    return;
-  }
-
-  if (!tg || !tg.initData) {
-    setStatus('Відкрийте карту через Telegram, щоб увійти в режим бога.');
-    return;
-  }
-
-  const password = window.prompt('Введіть пароль адміністратора:');
-  if (password === null || !password.trim()) return;
-
-  setStatus('Перевіряємо пароль адміністратора...');
-  try {
-    const response = await fetch(MAP_API_URL + '/api/admin/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ initData: tg.initData, password: password })
-    });
-    const result = await response.json();
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Не вдалося увійти в режим бога.');
-    }
-
-    adminSessionToken = result.session;
-    adminModeActive = true;
-    // Якщо картка мітки вже відкрита, показуємо в ній адмінську кнопку без повторного відкриття.
-    sharedMarkersById.forEach(function(marker) {
-      const popupElement = marker.getPopup && marker.getPopup()
-        ? marker.getPopup().getElement()
-        : null;
-      const deleteButton = popupElement
-        ? popupElement.querySelector('.admin-delete-marker')
-        : null;
-      if (deleteButton) deleteButton.style.display = 'inline-block';
-    });
-    setStatus('🔐 РЕЖИМ БОГА УВІМКНЕНО. Натисніть на мітку, щоб перемістити її, знайти нове місце або видалити.');
-  } catch (error) {
-    setStatus(error.message || 'Помилка входу в режим бога.');
-  }
-});
 
 async function adminMoveSelectedMarker(lat, lon, placeLabel) {
   if (!adminModeActive || !adminSessionToken || !adminSelectedMarkerId) {
