@@ -207,6 +207,12 @@ def init_map_db():
                 ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0
             """)
 
+        if "target_url" not in marker_columns:
+            db.execute("""
+                ALTER TABLE vacancy_markers
+                ADD COLUMN target_url TEXT
+            """)
+
         pending_columns = [
             row[1]
             for row in db.execute(
@@ -908,82 +914,81 @@ async def admin_attach_manual_marker(request):
         marker_id = int(data.get("marker_id", 0))
         message_link = str(data.get("message_link", "")).strip()
         parsed = urlparse(message_link)
-
-        if marker_id <= 0 or parsed.scheme not in ("http", "https") or parsed.netloc.lower() not in ("t.me", "www.t.me"):
-            return web.json_response({"error": "Вставте посилання на повідомлення цієї групи Telegram"}, status=400)
+        if (marker_id <= 0 or parsed.scheme not in ("http", "https")
+                or (parsed.hostname or "").lower() not in ("t.me", "www.t.me")
+                or parsed.username or parsed.password):
+            return web.json_response({"error": "Вставте пряме посилання Telegram на конкретний допис"}, status=400)
 
         parts = [part for part in parsed.path.split("/") if part]
-        if len(parts) < 2:
-            return web.json_response({"error": "У посиланні не знайдено номер повідомлення"}, status=400)
-
-        try:
-            if parts[0] == "c":
-                if len(parts) < 3 or str(abs(CHAT_ID))[3:] != parts[1]:
-                    return web.json_response({"error": "Це посилання не на повідомлення потрібної групи"}, status=400)
-                message_id = int(parts[2])
-            else:
-                message_id = int(parts[-1])
-                if not map_bot:
-                    return web.json_response({"error": "Бот ще не запущений"}, status=503)
-                chat = await map_bot.get_chat(CHAT_ID)
-                expected_username = (chat.username or "").casefold()
-                if not expected_username or parts[0].lstrip("@").casefold() != expected_username:
-                    return web.json_response({"error": "Посилання має вести саме до нашої групи"}, status=400)
-        except (TypeError, ValueError, IndexError):
-            return web.json_response({"error": "Не вдалося прочитати номер повідомлення"}, status=400)
-
+        if parts and parts[0].lower() == "s":
+            parts = parts[1:]
+        target_chat_id = None
+        if len(parts) == 3 and parts[0].lower() == "c":
+            internal_chat_id = int(parts[1])
+            message_id = int(parts[2])
+            if internal_chat_id <= 0:
+                return web.json_response({"error": "Некоректне посилання на приватний чат"}, status=400)
+            target_chat_id = int("-100" + str(internal_chat_id))
+            canonical_path = "/c/{}/{}".format(internal_chat_id, message_id)
+        elif len(parts) == 2:
+            username = parts[0].lstrip("@")
+            if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+                return web.json_response({"error": "Некоректне посилання на Telegram-чат"}, status=400)
+            message_id = int(parts[1])
+            canonical_path = "/{}/{}".format(username, message_id)
+        else:
+            return web.json_response({"error": "Потрібне посилання на конкретний допис, а не запрошення до чату"}, status=400)
         if message_id <= 0:
             return web.json_response({"error": "Некоректний номер повідомлення"}, status=400)
-        if not map_bot:
-            return web.json_response({"error": "Бот ще не запущений"}, status=503)
+
+        target_url = "https://t.me" + canonical_path
+        if parsed.query:
+            target_url += "?" + parsed.query
+
+        # Визначаємо, чи це наша група. Для інших чатів зберігаємо URL без спроби писати туди.
+        if target_chat_id is None and map_bot:
+            try:
+                own_chat = await map_bot.get_chat(CHAT_ID)
+                if (own_chat.username or "").casefold() == parts[0].lstrip("@").casefold():
+                    target_chat_id = CHAT_ID
+            except Exception as lookup_error:
+                print("ADMIN ATTACH OWN CHAT LOOKUP:", repr(lookup_error))
 
         with sqlite3.connect(MAP_DB) as db:
-            marker = db.execute("""
-                SELECT id FROM vacancy_markers WHERE id = ?
-            """, (marker_id,)).fetchone()
+            marker = db.execute("SELECT id FROM vacancy_markers WHERE id = ?", (marker_id,)).fetchone()
         if not marker:
             return web.json_response({"error": "Мітку не знайдено"}, status=404)
 
-        keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                "🗺 Переглянути оголошення на карті",
-                url=f"https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{marker_id}"
-            )
-        ]])
-
-        try:
-            linked_message = await map_bot.send_message(
-                chat_id=CHAT_ID,
-                text="🟢 PartTimeJobHub",
-                reply_to_message_id=message_id,
-                reply_markup=keyboard,
-                disable_notification=True
-            )
-        except Exception as send_error:
-            print("ADMIN ATTACH REPLY ERROR:", repr(send_error))
-            return web.json_response({
-                "error": "Не вдалося прив'язати кнопку. Перевірте посилання та чи існує повідомлення."
-            }, status=400)
+        reply_posted = False
+        button_message_id = None
+        if target_chat_id == CHAT_ID and map_bot:
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🗺 Переглянути оголошення на карті",
+                    url="https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{}".format(marker_id))
+            ]])
+            try:
+                linked_message = await map_bot.send_message(chat_id=CHAT_ID, text="🟢 PartTimeJobHub",
+                    reply_to_message_id=message_id, reply_markup=keyboard, disable_notification=True)
+                button_message_id = linked_message.message_id
+                reply_posted = True
+            except Exception as send_error:
+                print("ADMIN ATTACH REPLY ERROR (URL WILL BE SAVED):", repr(send_error))
 
         with sqlite3.connect(MAP_DB) as db:
             db.execute("""
                 UPDATE vacancy_markers
-                SET message_id = ?, chat_id = ?, button_message_id = ?, is_manual = 1
+                SET message_id = ?, chat_id = ?, button_message_id = ?, target_url = ?, is_manual = 1
                 WHERE id = ?
-            """, (message_id, CHAT_ID, linked_message.message_id, marker_id))
-
-        return web.json_response({
-            "success": True,
-            "message_id": message_id,
-            "button_message_id": linked_message.message_id,
-            "message_url": f"https://t.me/c/{str(abs(CHAT_ID))[3:]}/{message_id}"
-        })
+            """, (message_id, target_chat_id if target_chat_id is not None else 0,
+                  button_message_id, target_url, marker_id))
+        return web.json_response({"success": True, "message_id": message_id,
+            "button_message_id": button_message_id, "message_url": target_url,
+            "reply_posted": reply_posted})
     except (TypeError, ValueError):
         return web.json_response({"error": "Некоректні дані прив'язки"}, status=400)
     except Exception as error:
         print("ADMIN ATTACH MANUAL MARKER ERROR:", repr(error))
         return web.json_response({"error": "Не вдалося прив'язати мітку"}, status=500)
-
 
 # ================= ПЕРЕВІРКА ПРАВ НА ДОДАВАННЯ МІТКИ =================
 
@@ -1827,7 +1832,7 @@ async def get_map_markers(request):
 
         rows = db.execute("""
             SELECT id, text, latitude, longitude, label,
-                   message_id, created_at, expires_at, is_closed, is_manual
+                   message_id, target_url, created_at, expires_at, is_closed, is_manual
             FROM vacancy_markers
             WHERE expires_at > ?
             ORDER BY created_at DESC
