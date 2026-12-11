@@ -219,7 +219,7 @@ async function searchAddress() {
     /^(місто|м\.|село|селище|смт)\s*/iu.test(originalQuery) ||
     /(?:^|\s)(?:місто|м\.|село|селище|смт)\s*$/iu.test(originalQuery);
 
-  const explicitStreet =
+  let explicitStreet =
     /^(вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*/iu.test(originalQuery) ||
     /(?:^|\s)(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*$/iu.test(originalQuery);
   const explicitHousingComplex = isHousingComplexSearchText(originalQuery);
