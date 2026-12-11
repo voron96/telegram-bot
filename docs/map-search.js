@@ -272,10 +272,24 @@ async function searchAddress() {
         explicitCity = true;
         requestedLocality = '';
       } else {
+        // Населений пункт у складі адреси — це контекст пошуку,
+        // а не запит знайти саме місто.
         requestedLocality = locality;
+        explicitCity = false;
         query = remainingTokens.join(' ')
           .replace(/\s+/g, ' ')
           .replace(/^[,\s]+|[,\s]+$/g, '');
+
+        // Після вилучення населеного пункту префікс вулиці може
+        // опинитися на початку запиту. Прибираємо його повторно,
+        // щоб провайдер шукав назву вулиці, а не буквальний текст "вул.".
+        const streetPrefixMatch = query.match(
+          /^(вулиця|вул\.?|улица|ул\.?|провулок|пров\.?|перехід|проспект|просп\.?|пр-т|бульвар|б-р|площа|пл\.?)\s*/iu
+        );
+        if (streetPrefixMatch) {
+          explicitStreet = true;
+          query = query.slice(streetPrefixMatch[0].length).trim();
+        }
       }
       break;
     }
