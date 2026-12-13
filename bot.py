@@ -611,11 +611,22 @@ async def admin_unlock(request):
                 status=403
             )
 
-        admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
-
-        if str(user.get("id")) != admin_id:
+        if not map_bot:
             return web.json_response(
-                {"error": "Доступ заборонено"},
+                {"error": "Бот ще не готовий перевірити права групи"},
+                status=503
+            )
+        try:
+            member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
+        except Exception as error:
+            print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
+            return web.json_response(
+                {"error": "Не вдалося перевірити статус у групі"},
+                status=503
+            )
+        if member.status not in ("creator", "administrator"):
+            return web.json_response(
+                {"error": "Доступ лише для адміністраторів групи"},
                 status=403
             )
 
@@ -667,30 +678,28 @@ async def admin_delete_marker(request):
                 status=403
             )
 
-        admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
-
-        if str(user.get("id")) != admin_id:
+        if not map_bot:
             return web.json_response(
-                {"error": "Доступ заборонено"},
+                {"error": "Бот ще не готовий перевірити права групи"},
+                status=503
+            )
+        try:
+            member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
+        except Exception as error:
+            print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
+            return web.json_response(
+                {"error": "Не вдалося перевірити статус у групі"},
+                status=503
+            )
+        if member.status not in ("creator", "administrator"):
+            return web.json_response(
+                {"error": "Доступ лише для адміністраторів групи"},
                 status=403
             )
 
-        session_token = str(data.get("session", ""))
-        session = map_admin_sessions.get(session_token)
-
-        if not session or session[0] != int(user["id"]):
-            return web.json_response(
-                {"error": "Потрібно знову ввести пароль"},
-                status=403
-            )
-
-        if datetime.utcnow() > session[1]:
-            map_admin_sessions.pop(session_token, None)
-
-            return web.json_response(
-                {"error": "Час авторизації минув"},
-                status=403
-            )
+        user, error, status = await verify_map_admin_session(data)
+        if error:
+            return web.json_response({"error": error}, status=status)
 
         marker_id = int(data.get("marker_id", 0))
 
@@ -756,28 +765,28 @@ async def admin_move_marker(request):
                 status=403
             )
 
-        admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
-        if str(user.get("id")) != admin_id:
+        if not map_bot:
             return web.json_response(
-                {"error": "Доступ заборонено"},
+                {"error": "Бот ще не готовий перевірити права групи"},
+                status=503
+            )
+        try:
+            member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
+        except Exception as error:
+            print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
+            return web.json_response(
+                {"error": "Не вдалося перевірити статус у групі"},
+                status=503
+            )
+        if member.status not in ("creator", "administrator"):
+            return web.json_response(
+                {"error": "Доступ лише для адміністраторів групи"},
                 status=403
             )
 
-        session_token = str(data.get("session", ""))
-        session = map_admin_sessions.get(session_token)
-
-        if not session or session[0] != int(user["id"]):
-            return web.json_response(
-                {"error": "Потрібно знову ввести пароль"},
-                status=403
-            )
-
-        if datetime.utcnow() > session[1]:
-            map_admin_sessions.pop(session_token, None)
-            return web.json_response(
-                {"error": "Час авторизації минув"},
-                status=403
-            )
+        user, error, status = await verify_map_admin_session(data)
+        if error:
+            return web.json_response({"error": error}, status=status)
 
         marker_id = int(data.get("marker_id", 0))
         latitude = float(data.get("lat"))
@@ -825,31 +834,34 @@ async def admin_move_marker(request):
 
 # ================= РУЧНІ МІТКИ АДМІНІСТРАТОРА =================
 
-def verify_map_admin_session(data):
+async def verify_map_admin_session(data):
     user = verify_webapp_data(data.get("initData", ""))
     if not user:
         return None, "Не вдалося перевірити Telegram", 403
-
-    admin_id = os.getenv("MAP_ADMIN_USER_ID", "")
-    if str(user.get("id")) != admin_id:
-        return None, "Доступ заборонено", 403
+    if not map_bot:
+        return None, "Бот ще не готовий перевірити права групи", 503
+    try:
+        member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
+    except Exception as error:
+        print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
+        return None, "Не вдалося перевірити статус у групі", 503
+    if member.status not in ("creator", "administrator"):
+        return None, "Доступ лише для адміністраторів групи", 403
 
     session_token = str(data.get("session", ""))
     session = map_admin_sessions.get(session_token)
     if not session or session[0] != int(user["id"]):
         return None, "Потрібно знову ввести пароль", 403
-
     if datetime.utcnow() > session[1]:
         map_admin_sessions.pop(session_token, None)
         return None, "Час авторизації минув", 403
-
     return user, None, 200
 
 
 async def admin_create_manual_marker(request):
     try:
         data = await request.json()
-        user, error, status = verify_map_admin_session(data)
+        user, error, status = await verify_map_admin_session(data)
         if error:
             return web.json_response({"error": error}, status=status)
 
@@ -891,7 +903,7 @@ async def admin_create_manual_marker(request):
 async def admin_update_manual_marker(request):
     try:
         data = await request.json()
-        user, error, status = verify_map_admin_session(data)
+        user, error, status = await verify_map_admin_session(data)
         if error:
             return web.json_response({"error": error}, status=status)
 
@@ -920,7 +932,7 @@ async def admin_update_manual_marker(request):
 async def admin_attach_manual_marker(request):
     try:
         data = await request.json()
-        user, error, status = verify_map_admin_session(data)
+        user, error, status = await verify_map_admin_session(data)
         if error:
             return web.json_response({"error": error}, status=status)
 
