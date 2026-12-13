@@ -2884,16 +2884,15 @@ async def find_location_in_announcement(text):
         # Якщо в рядку є вулиця разом із номером будинку,
         # але парсер не зміг надійно виділити адресу, не знижуємо
         # точність до середини вулиці або центру населеного пункту.
-        explicit_street_house = explicit_street_house or any(
+        explicit_street_house = explicit_street_house or bool(
             re.search(
-                r"(?<!\w)" + street_prefix
-                + r"(?=\s|(?<=\.))\s*"
-                + word + r"(?:\s+" + word + r"){0,3}?"
-                + r"\s*,?\s+" + number + r"(?![\w:])",
-                source_line,
+                r"(?<!\\w)" + street_prefix
+                + r"(?=\\s|(?<=\\.))\\s*"
+                + word + r"(?:\\s+" + word + r"){0,3}?"
+                + r"\\s*,?\\s+" + number + r"(?![\\w:])",
+                prepared,
                 re.IGNORECASE
             )
-            for source_line in lines
         )
 
         # Зберігаємо адреси в порядку появи в оголошенні.
