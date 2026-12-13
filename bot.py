@@ -2590,7 +2590,7 @@ async def find_location_in_announcement(text):
     # "село" або "смт", навіть якщо його ще немає в локальному списку.
     explicit_locality_match = re.search(
         r"(?<!\w)(?:м\.?|місто|село|смт|г\.?|город)\s+"
-        r"(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|[.,]|$)|[,;()\n]|$)",
+        r"(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|(?<=\.)|[.,]|$)|[,;()\n]|$)",
         original,
         re.IGNORECASE
     )
@@ -2770,6 +2770,15 @@ async def find_location_in_announcement(text):
             re.compile(
                 r"(?<!\w)(" + word + r")"
                 r"\s+(" + number + r")(?![\w:])",
+                re.IGNORECASE
+            ),
+            # Тип вулиці може стояти після назви: "Столичне шосе, 103".
+            re.compile(
+                r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,2}\s+"
+                r"(?:проспект|просп\.?|бульвар|бул\.?|б-р|"
+                r"провулок|пров\.?|пер\.?|площа|пл\.?|"
+                r"набережна|шосе|узвіз|алея))"
+                r"\s*,?\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             )
         ]
