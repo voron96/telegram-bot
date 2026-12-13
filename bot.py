@@ -420,7 +420,7 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
 
         is_street_search = bool(
             requested_house or re.match(
-                r"^(?:вулиця|вул\\.?|улица|ул\\.?)\\s*",
+                r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
                 search_address,
                 re.IGNORECASE
             )
@@ -440,9 +440,16 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                     ) as response:
                         data = await response.json()
                         result = data.get("result") or {}
-                        if data.get("found"):
+                        if data.get("found") and (
+                            not requested_house or result.get("exact") is True
+                        ):
                             latitude, longitude = float(result["lat"]), float(result["lon"])
                             label = str(result.get("label") or search_address)
+                        elif data.get("found"):
+                            print(
+                                "AUTO LOCATION DICTIONARY: будинок не точний, шукаємо точний результат у Geoapify",
+                                search_address, flush=True
+                            )
             except Exception as error:
                 print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
 
@@ -3073,9 +3080,13 @@ async def find_location_in_announcement(text):
         place = candidate["name"]
         house = candidate.get("house")
 
+        locality_is_kyiv = norm(locality_context) in {
+            "київ", "киев", "kyiv", "kiev"
+        }
         location_suffix = (
-            f"{locality_context}, Київська область"
-            if locality_context else "Київ"
+            "Київ"
+            if locality_is_kyiv or not locality_context
+            else f"{locality_context}, Київська область"
         )
 
         if kind == "address":
