@@ -413,6 +413,17 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             flags=re.IGNORECASE
         ).strip()
 
+        # Для неадресних об'єктів фіксуємо саме шукану назву.
+        # Географічний суфікс (", Київ") не є частиною назви.
+        expected_object_name = re.sub(
+            r"^(?:(?:метро|станція метро|ст\\.?\\s*м\\.?|ТРЦ|ТЦ|"
+            r"торговий центр|торговельний центр)\\s+)",
+            "",
+            address_part,
+            flags=re.IGNORECASE
+        ).strip().strip(' «»"')
+        expected_object_norm = address_norm(expected_object_name)
+
         # Відомі варіанти написання Вишневого в геокодерах.
         locality_variants = {
             "київ": {"київ", "киев", "kyiv", "kiev"},
@@ -514,7 +525,8 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                         data = await response.json() if response.status == 200 else {}
                         geoapify_results = data.get("results") or []
                         rejected = {"outside_kyiv_region": 0, "street_mismatch": 0,
-                                    "house_mismatch": 0, "locality_mismatch": 0}
+                                    "house_mismatch": 0, "locality_mismatch": 0,
+                                    "object_name_mismatch": 0}
                         print("AUTO LOCATION GEOAPIFY RESPONSE:", {
                             "request_id": request_id,
                             "query": search_address,
@@ -541,6 +553,27 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                     provider_house = str(item.get("housenumber") or "").lower()
                                     if provider_house != requested_house:
                                         rejected["house_mismatch"] += 1
+                                        continue
+
+                                # Для POI/метро/ТРЦ приймаємо лише точну назву,
+                                # а не схожий об'єкт із додатковими словами.
+                                # "Республіка" не може збігтися з
+                                # "Республіка Білорусь".
+                                if not is_street_search and not requested_house:
+                                    provider_name = str(item.get("name") or "").strip()
+                                    formatted_first_part = str(
+                                        item.get("formatted") or ""
+                                    ).split(",")[0].strip()
+                                    accepted_names = {
+                                        address_norm(value)
+                                        for value in (provider_name, formatted_first_part)
+                                        if value
+                                    }
+                                    if (
+                                        not expected_object_norm
+                                        or expected_object_norm not in accepted_names
+                                    ):
+                                        rejected["object_name_mismatch"] += 1
                                         continue
 
                                 if expected_locality_names:
