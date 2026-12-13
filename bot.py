@@ -3619,7 +3619,6 @@ async def rozmistyty(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if (
         update.effective_chat.type != "private"
         or not user
-        or user.id != OWNER_ID
         or user.id not in admin_sessions
     ):
         return
@@ -3653,7 +3652,6 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if (
         update.effective_chat.type != "private"
         or not update.effective_user
-        or update.effective_user.id != OWNER_ID
         or update.effective_user.id not in admin_sessions
     ):
         return
@@ -3671,7 +3669,6 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         not message
         or update.effective_chat.type != "private"
         or not user
-        or user.id != OWNER_ID
         or user.id not in admin_sessions
     ):
         return
@@ -3826,7 +3823,6 @@ async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
     if (
         query.message.chat.type != "private"
-        or user.id != OWNER_ID
         or user.id not in admin_sessions
     ):
         await query.answer("Немає доступу.", show_alert=True)
@@ -3865,7 +3861,6 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     if (
         query.message.chat.type != "private"
-        or user.id != OWNER_ID
         or user.id not in admin_sessions
     ):
         await query.answer("Немає доступу.", show_alert=True)
@@ -3915,7 +3910,6 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
     if (
         query.message.chat.type != "private"
         or not user
-        or user.id != OWNER_ID
         or user.id not in admin_sessions
     ):
         await query.answer("Спочатку пройди авторизацію командою /admin.", show_alert=True)
