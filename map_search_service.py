@@ -3,6 +3,7 @@ import asyncio
 import os
 import re
 import sqlite3
+import unicodedata
 import aiohttp
 from datetime import datetime
 
