@@ -389,7 +389,7 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         address_part = search_address[:locality_match.start()].strip() if locality_match else search_address
 
         house_match = re.search(
-            r"\s+(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*$",
+            r"(?:\s+|,\s*)(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*$",
             address_part,
             re.IGNORECASE
         )
