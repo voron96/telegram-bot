@@ -3991,10 +3991,39 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                     "так, як його побачать у чаті."
                 )
             )
-            await publish_post_draft(context.bot, user.id, json.loads(payload_json))
+            draft = json.loads(payload_json)
+            preview_warning = None
+            try:
+                await publish_post_draft(context.bot, user.id, draft)
+            except Exception as preview_error:
+                print("SCHEDULED POST PREVIEW SEND ERROR:", repr(preview_error), flush=True)
+                preview_warning = str(preview_error)[:700]
+
+                # Якщо Telegram не прийняв фото або кнопки, показуємо хоча б текст поста.
+                plain_text = re.sub(r"</?a\\b[^>]*>", "", draft.get("text", ""), flags=re.IGNORECASE)
+                plain_text = re.sub(r"<[^>]+>", "", plain_text)
+                plain_text = html.unescape(plain_text).strip()
+                if plain_text:
+                    await context.bot.send_message(
+                        chat_id=user.id,
+                        text="⚠️ Не вдалося відобразити фото або кнопки. Текст публікації:\\n\\n" + plain_text,
+                        disable_web_page_preview=True
+                    )
+                else:
+                    await context.bot.send_message(
+                        chat_id=user.id,
+                        text="⚠️ Telegram не зміг показати попередній перегляд. Помилка: " + preview_warning
+                    )
         except Exception as error:
             print("SCHEDULED POST PREVIEW ERROR:", repr(error), flush=True)
-            await query.answer("Не вдалося показати перегляд.", show_alert=True)
+            try:
+                await context.bot.send_message(
+                    chat_id=user.id,
+                    text=f"❌ Не вдалося показати заплановану публікацію №{post_id}: {str(error)[:700]}"
+                )
+            except Exception:
+                pass
+            await query.answer("Не вдалося показати перегляд. Деталі надіслав у чат.", show_alert=True)
 
 
 async def publish_post_draft(bot, target_chat_id, draft):
