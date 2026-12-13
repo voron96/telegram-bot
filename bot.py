@@ -2494,6 +2494,26 @@ async def find_location_in_announcement(text):
         "Мармелад", "Охматдит"
     ]
 
+    # Відомі ринки та їхні поширені написання.
+    # Беремо назву з будь-якої частини рядка, навіть якщо перед нею
+    # є сторонній службовий текст. Координати визначає лише пошук карти.
+    market_alias_patterns = [
+        (r"(?<!\\w)(?:бесарабк\w*|бессарабк\w*)(?!\\w)", "poi"),
+        (r"(?<!\\w)(?:бесарабськ\w*|бессарабськ\w*|бессарабск\w*)\\s+рин\w*(?!\\w)", "poi"),
+        (r"(?<!\\w)дарринок(?!\\w)", "mall"),
+    ]
+
+    for pattern, market_kind in market_alias_patterns:
+        market_match = re.search(pattern, prepared, re.IGNORECASE)
+        if market_match:
+            original_market_name = market_match.group(0).strip()
+            add(
+                fallback_candidates,
+                market_kind,
+                original_market_name,
+                query=original_market_name
+            )
+
     # Не підміняємо назви об'єктів псевдонімами: початковий текст
     # оголошення має дійти до пошуку карти без перейменування.
 
