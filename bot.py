@@ -3085,8 +3085,13 @@ async def find_location_in_announcement(text):
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
             )
-            if re.search(alias_pattern, normalized_line):
-                add(fallback_candidates, "metro", station)
+            alias_match = re.search(
+                r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if alias_match:
+                add(fallback_candidates, "metro", alias_match.group(0))
         
         # 5. Відомі орієнтири, помилкові назви та ЖК
 
@@ -3184,8 +3189,16 @@ async def find_location_in_announcement(text):
         # Відомі ТРЦ розпізнаємо і без слів "ТРЦ" або "ТЦ".
         for mall in known_malls:
             pattern = r"(?<!\w)" + re.escape(norm(mall)) + r"(?!\w)"
-            if re.search(pattern, normalized_line):
-                add(fallback_candidates, "mall", mall)
+            mall_match = re.search(
+                r"(?<!\w)" + re.escape(mall) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if mall_match:
+                add(
+                    fallback_candidates, "mall",
+                    mall_match.group(0), query=mall_match.group(0)
+                )
 
         # 8. Інші об'єкти, не торгові центри.
         poi_re = re.compile(
@@ -3216,16 +3229,32 @@ async def find_location_in_announcement(text):
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
             )
-            if re.search(alias_pattern, normalized_line):
-                add(fallback_candidates, "locality", locality)
+            alias_match = re.search(
+                r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if alias_match:
+                add(
+                    fallback_candidates, "locality",
+                    alias_match.group(0), query=alias_match.group(0)
+                )
 
         for locality in known_localities:
             locality_pattern = (
                 r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)"
             )
 
-            if re.search(locality_pattern, normalized_line):
-                add(fallback_candidates, "locality", locality)
+            locality_match = re.search(
+                r"(?<!\w)" + re.escape(locality) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if locality_match:
+                add(
+                    fallback_candidates, "locality",
+                    locality_match.group(0), query=locality_match.group(0)
+                )
 
         # 10. Орієнтир після слів-підказок.
         context_re = re.compile(
