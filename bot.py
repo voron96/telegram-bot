@@ -357,8 +357,19 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             return
         queries = await find_location_in_announcement(row["text"])
         search_address = queries[0] if queries else ""
+        print("AUTO LOCATION EXTRACTION:", {
+            "request_id": request_id,
+            "message_id": message_id,
+            "original_text": str(row["text"] or ""),
+            "extracted_candidates": queries,
+            "selected_query": search_address or None
+        }, flush=True)
         if not search_address:
-            print("AUTO LOCATION: адресу не розпізнано", request_id, flush=True)
+            print("AUTO LOCATION FAILED:", {
+                "request_id": request_id,
+                "reason": "no_location_candidate_extracted",
+                "original_text": str(row["text"] or "")
+            }, flush=True)
             return
 
         # Одразу зберігаємо розпізнаний запит, щоб Mini App показала,
@@ -447,6 +458,17 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                     ) as response:
                         data = await response.json()
                         result = data.get("result") or {}
+                        print("AUTO LOCATION DICTIONARY RESULT:", {
+                            "request_id": request_id,
+                            "query": search_address,
+                            "http_status": response.status,
+                            "found": data.get("found"),
+                            "match_type": result.get("matchType"),
+                            "result_type": result.get("resultType"),
+                            "exact": result.get("exact"),
+                            "message": result.get("message"),
+                            "label": result.get("label")
+                        }, flush=True)
                         house_message = str(result.get("message") or "").casefold()
                         nearby_house_estimate = (
                             "між сусідніми адресами" in house_message
@@ -489,12 +511,22 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                 }
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
                     async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
+                        data = await response.json() if response.status == 200 else {}
+                        geoapify_results = data.get("results") or []
+                        rejected = {"outside_kyiv_region": 0, "street_mismatch": 0,
+                                    "house_mismatch": 0, "locality_mismatch": 0}
+                        print("AUTO LOCATION GEOAPIFY RESPONSE:", {
+                            "request_id": request_id,
+                            "query": search_address,
+                            "http_status": response.status,
+                            "result_count": len(geoapify_results)
+                        }, flush=True)
                         if response.status == 200:
-                            data = await response.json()
-                            for item in data.get("results") or []:
+                            for item in geoapify_results:
                                 lat = float(item.get("lat") or 0)
                                 lon = float(item.get("lon") or 0)
                                 if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
+                                    rejected["outside_kyiv_region"] += 1
                                     continue
 
                                 provider_street = str(item.get("street") or "")
@@ -502,11 +534,13 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                     not provider_street or
                                     address_norm(street_query) not in address_norm(provider_street)
                                 ):
+                                    rejected["street_mismatch"] += 1
                                     continue
 
                                 if requested_house:
                                     provider_house = str(item.get("housenumber") or "").lower()
                                     if provider_house != requested_house:
+                                        rejected["house_mismatch"] += 1
                                         continue
 
                                 if expected_locality_names:
@@ -526,16 +560,36 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                         for name in expected_locality_names
                                     )
                                     if not locality_matches:
+                                        rejected["locality_mismatch"] += 1
                                         continue
 
                                 latitude, longitude = lat, lon
                                 label = str(item.get("formatted") or search_address)
+                                print("AUTO LOCATION GEOAPIFY ACCEPTED:", {
+                                    "request_id": request_id,
+                                    "query": search_address,
+                                    "label": label,
+                                    "lat": latitude,
+                                    "lon": longitude
+                                }, flush=True)
                                 break
+                        if latitude is None or longitude is None:
+                            print("AUTO LOCATION GEOAPIFY NO MATCH:", {
+                                "request_id": request_id,
+                                "query": search_address,
+                                "rejected": rejected
+                            }, flush=True)
 
         if latitude is None or longitude is None:
             with sqlite3.connect(MAP_DB) as db:
                 db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
-            print("AUTO LOCATION: координати поки не знайдено; повторимо фоновий пошук", request_id, search_address, flush=True)
+            print("AUTO LOCATION FAILED:", {
+                "request_id": request_id,
+                "reason": "no_provider_returned_acceptable_coordinates",
+                "original_text": str(row["text"] or ""),
+                "extracted_query": search_address,
+                "provider_diagnostics": "see dictionary and Geoapify diagnostics above"
+            }, flush=True)
             await asyncio.sleep(8)
             with sqlite3.connect(MAP_DB) as db:
                 still_pending = db.execute(
@@ -3297,6 +3351,51 @@ async def auto_save_pending_vacancy_markers(app):
                     print("AUTO VACANCY MARKER SAVED:", {"request_id": row["request_id"], "marker_id": marker_id}, flush=True)
                 except Exception as error:
                     print("AUTO VACANCY MARKER SAVE ERROR:", row["request_id"], repr(error), flush=True)
+            # Через 90 секунд прибираємо кнопку, якщо мітка не збережена.
+            # Успішне збереження видаляє pending-запис у блоці вище.
+            cutoff = datetime.utcnow().timestamp() - 90
+            with sqlite3.connect(MAP_DB, timeout=10) as db:
+                db.row_factory = sqlite3.Row
+                expired_rows = db.execute("""
+                    SELECT request_id, chat_id, button_message_id, text,
+                           search_address, latitude, longitude, message_timestamp
+                    FROM pending_map_requests
+                    WHERE message_timestamp IS NOT NULL
+                      AND message_timestamp <= ?
+                """, (cutoff,)).fetchall()
+
+            for expired in expired_rows:
+                try:
+                    if expired["button_message_id"]:
+                        try:
+                            await app.bot.delete_message(
+                                chat_id=expired["chat_id"],
+                                message_id=expired["button_message_id"]
+                            )
+                        except Exception as delete_error:
+                            if "message to delete not found" not in str(delete_error).lower():
+                                print("UNMAPPED MAP BUTTON DELETE ERROR:", {
+                                    "request_id": expired["request_id"],
+                                    "error": repr(delete_error)
+                                }, flush=True)
+
+                    with sqlite3.connect(MAP_DB, timeout=10) as db:
+                        db.execute(
+                            "DELETE FROM pending_map_requests WHERE request_id = ?",
+                            (expired["request_id"],)
+                        )
+                    print("AUTO MAP REQUEST EXPIRED WITHOUT MARKER:", {
+                        "request_id": expired["request_id"],
+                        "chat_id": expired["chat_id"],
+                        "original_text": expired["text"],
+                        "extracted_query": expired["search_address"],
+                        "latitude": expired["latitude"],
+                        "longitude": expired["longitude"],
+                        "age_seconds": round(datetime.utcnow().timestamp() - float(expired["message_timestamp"]), 1),
+                        "reason": "marker_not_saved_within_90_seconds"
+                    }, flush=True)
+                except Exception as expire_error:
+                    print("AUTO MAP REQUEST EXPIRY ERROR:", expired["request_id"], repr(expire_error), flush=True)
         except Exception as error:
             print("AUTO VACANCY MARKER WORKER ERROR:", repr(error), flush=True)
         await asyncio.sleep(1)
