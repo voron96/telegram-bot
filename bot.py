@@ -2994,19 +2994,81 @@ async def find_location_in_announcement(text):
                     locality_match.group(0), query=locality_match.group(0)
                 )
 
-        # 10. Орієнтир після слів-підказок.
-        context_re = re.compile(
-            r"(?:біля|поруч із|поруч|навпроти|на території|"
-            r"орієнтир|район|поблизу)\s+"
-            r"(" + word + r"(?:\s+" + word + r"){0,2})",
+        # 10. Місце після слів-підказок.
+        # Підтримуємо різні відмінки та формулювання, а не лише
+        # одну фразу «біля/район»: «локації Хрещатику»,
+        # «адреса — ...», «місце роботи: ...», «поблизу ...».
+        context_stop_words = forbidden | {
+            "налаштування", "автоматизації", "автоматизація",
+            "звертайтеся", "звертайтесь", "уваги", "увагу",
+            "потрібна", "потрібен", "потрібно", "шукаємо",
+            "шукають", "робота", "вакансія", "терміново"
+        }
+
+        def add_context_candidate(raw_name):
+            parts = re.sub(r"^[\s:;,.—-]+|[\s:;,.—-]+$", "", raw_name).split()
+            clean_parts = []
+            for part in parts:
+                if norm(part) in context_stop_words:
+                    break
+                clean_parts.append(part)
+            if not clean_parts:
+                return
+            candidate_name = " ".join(clean_parts[:4]).strip()
+            if (
+                norm(candidate_name)
+                and not all(part.isdigit() for part in candidate_name.split())
+            ):
+                add(fallback_candidates, "poi", candidate_name, query=candidate_name)
+
+        location_label_re = re.compile(
+            r"(?<!\w)(?:локац(?:ія|ії|ію|ією|іях|ій)|"
+            r"адрес(?:а|и|у|ою)?|"
+            r"місц(?:е|я|і|ем)\s+робот(?:и|а)|"
+            r"місце|розташуванн(?:я|і)|"
+            r"орієнтир|район|у\s+районі|в\s+районі|"
+            r"місцевість|на\s+території)\s*[:=—-]?\s*"
+            r"([А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+"
+            r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+){0,3})",
             re.IGNORECASE
         )
 
-        for match in context_re.finditer(prepared):
-            candidate_name = match.group(1).strip()
+        for match in location_label_re.finditer(prepared):
+            add_context_candidate(match.group(1))
 
-            if norm(candidate_name) not in forbidden:
-                add(fallback_candidates, "poi", candidate_name)
+        # Прийменники близькості: назва після них є орієнтиром.
+        proximity_context_re = re.compile(
+            r"(?<!\w)(?:біля|поруч(?:\s+(?:із|з|зі))?|"
+            r"навпроти|поблизу|неподалік\s+від|"
+            r"возле|рядом\s+с|около|напротив)\s+"
+            r"((?:(?:метро|трц|тц|жк|бц)\s+)?"
+            r"[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+"
+            r"(?:\s+[А-ЯІЇЄҐа-яіїєґA-Za-z0-9'’\-]+){0,3})",
+            re.IGNORECASE
+        )
+
+        for match in proximity_context_re.finditer(prepared):
+            add_context_candidate(match.group(1))
+
+        # «на Хрещатику», «у Позняках», «в районі Лівобережної»:
+        # беремо фразу як орієнтир, але не оголошуємо її метро.
+        known_area_forms = {
+            "хрещатику", "хрещатика", "лівобережній", "лівобережну",
+            "васильківській", "васильківську", "теремках",
+            "позняках", "осокорках", "оболоні", "дарниці",
+            "видубичах", "дорогожичах", "сирці", "нивках",
+            "шулявці", "печерську", "печерському"
+        }
+        area_context_re = re.compile(
+            r"(?<!\w)(?:на|у|в|районі)\s+"
+            r"(" + word + r"(?:\s+" + word + r"){0,2})",
+            re.IGNORECASE
+        )
+        for match in area_context_re.finditer(prepared):
+            area_name = match.group(1).strip()
+            first_word = norm(area_name).split()[0] if norm(area_name) else ""
+            if first_word in known_area_forms:
+                add_context_candidate(area_name)
 
         
     # Якщо номер будинку після явної назви вулиці є,
