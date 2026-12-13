@@ -1805,14 +1805,23 @@ async function initializeTelegramMode() {
 
       if (preparedSearchAddress && !addressInputEditedByUser) {
         addressInput.value = preparedSearchAddress;
-        setStatus('🔎 Пошук карти: ' + preparedSearchAddress);
-        // Той самий пошук карти, що й для адреси, введеної вручну.
-        searchAddress();
+        if (result.coordinates_ready &&
+            Number.isFinite(Number(result.latitude)) &&
+            Number.isFinite(Number(result.longitude))) {
+          choosePlace(Number(result.latitude), Number(result.longitude),
+            result.label || preparedSearchAddress);
+          map.setView([Number(result.latitude), Number(result.longitude)], 18);
+          setStatus('✅ Пошук карти завершено. Мітку можна пересунути та підтвердити.');
+        } else {
+          setStatus('🔎 Пошук карти: ' + preparedSearchAddress);
+          searchAddress();
+          pollPreparedVacancyCoordinates(requestId);
+        }
       } else if (addressInputEditedByUser) {
         setStatus('Ви змінили адресу. Натисніть пошук, щоб знайти нове місце.');
       } else {
         addressInput.placeholder = 'Введіть адресу або назву об’єкта';
-        setStatus('Бот не розпізнав адресу в оголошенні. Введіть її вручну.');
+        setStatus('Адресу в оголошенні не розпізнано. Введіть її вручну.');
       }
 
     } else {
@@ -1865,14 +1874,14 @@ async function pollPreparedVacancyCoordinates(requestId) {
           result.label || result.search_address || 'Місце вакансії');
         map.setView([Number(result.latitude), Number(result.longitude)], 18);
         setStatus(
-          '🔎 Бот розпізнав: ' + (addressInput.value || 'адресу з оголошення') +
-          '. ✅ Фоновий пошук завершено, координати завантажено. Мітку можна пересунути й підтвердити.'
+          '✅ Пошук карти завершено для: ' + (addressInput.value || 'адреси з оголошення') +
+          '. Координати завантажено. Мітку можна пересунути й підтвердити.'
         );
         return;
       }
 
       if (preparedSearchAddress) {
-        setStatus('🔎 Бот шукає: ' + preparedSearchAddress + '. Очікуємо координати...');
+        setStatus('🔎 Пошук карти: ' + preparedSearchAddress + '. Очікуємо результат...');
       }
     } catch (error) {
       console.warn('Не вдалося отримати фонові координати:', error);
