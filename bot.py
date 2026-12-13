@@ -7,6 +7,7 @@ from telegram import (
 )
 from telegram.ext import (
     ApplicationBuilder,
+    ExtBot,
     ContextTypes,
     MessageHandler,
     CommandHandler,
@@ -1877,39 +1878,98 @@ def schedule_bot_message_deletion(chat_id, message_id):
         """, (int(chat_id), int(message_id), delete_at, delete_at))
 
 
-def track_bot_outgoing_messages(bot):
-    # Реєструємо всі повідомлення, які бот надсилає саме в робочу групу або канал.
-    methods = (
-        "send_message", "send_photo", "send_video", "send_animation",
-        "send_audio", "send_document", "send_voice", "send_video_note",
-        "send_sticker", "send_location", "send_venue", "send_contact",
-        "send_poll", "send_dice", "send_media_group"
-    )
-    for method_name in methods:
-        original = getattr(bot, method_name, None)
-        if original is None or getattr(original, "_cleanup_wrapped", False):
-            continue
+class CleanupExtBot(ExtBot):
+    async def _track_cleanup_result(self, result):
+        messages = result if isinstance(result, (list, tuple)) else [result]
+        for sent_message in messages:
+            try:
+                if (
+                    sent_message
+                    and getattr(sent_message, "chat", None)
+                    and sent_message.chat.id in (CHAT_ID, CHANNEL_ID)
+                    and getattr(sent_message, "message_id", None)
+                ):
+                    schedule_bot_message_deletion(
+                        sent_message.chat.id, sent_message.message_id
+                    )
+            except Exception as error:
+                print("BOT MESSAGE CLEANUP REGISTER ERROR:", repr(error), flush=True)
+        return result
 
-        async def tracked_send(*args, __original=original, **kwargs):
-            result = await __original(*args, **kwargs)
-            messages = result if isinstance(result, (list, tuple)) else [result]
-            for sent_message in messages:
-                try:
-                    if (
-                        sent_message
-                        and getattr(sent_message, "chat", None)
-                        and sent_message.chat.id in (CHAT_ID, CHANNEL_ID)
-                        and getattr(sent_message, "message_id", None)
-                    ):
-                        schedule_bot_message_deletion(
-                            sent_message.chat.id, sent_message.message_id
-                        )
-                except Exception as error:
-                    print("BOT MESSAGE CLEANUP REGISTER ERROR:", repr(error), flush=True)
-            return result
+    async def send_message(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_message(*args, **kwargs)
+        )
 
-        tracked_send._cleanup_wrapped = True
-        setattr(bot, method_name, tracked_send)
+    async def send_photo(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_photo(*args, **kwargs)
+        )
+
+    async def send_video(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_video(*args, **kwargs)
+        )
+
+    async def send_animation(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_animation(*args, **kwargs)
+        )
+
+    async def send_audio(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_audio(*args, **kwargs)
+        )
+
+    async def send_document(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_document(*args, **kwargs)
+        )
+
+    async def send_voice(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_voice(*args, **kwargs)
+        )
+
+    async def send_video_note(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_video_note(*args, **kwargs)
+        )
+
+    async def send_sticker(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_sticker(*args, **kwargs)
+        )
+
+    async def send_location(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_location(*args, **kwargs)
+        )
+
+    async def send_venue(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_venue(*args, **kwargs)
+        )
+
+    async def send_contact(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_contact(*args, **kwargs)
+        )
+
+    async def send_poll(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_poll(*args, **kwargs)
+        )
+
+    async def send_dice(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_dice(*args, **kwargs)
+        )
+
+    async def send_media_group(self, *args, **kwargs):
+        return await self._track_cleanup_result(
+            await super().send_media_group(*args, **kwargs)
+        )
 
 
 async def bot_message_cleanup_worker(app):
@@ -3409,7 +3469,6 @@ async def post_init(app):
     map_bot = app.bot
 
     init_bot_message_cleanup_db()
-    track_bot_outgoing_messages(app.bot)
 
     map_runner = await start_map_server()
 
@@ -4363,7 +4422,7 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = (
         ApplicationBuilder()
-        .token(TOKEN)
+        .bot(CleanupExtBot(TOKEN))
         .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()
