@@ -2886,10 +2886,10 @@ async def find_location_in_announcement(text):
         # точність до середини вулиці або центру населеного пункту.
         explicit_street_house = explicit_street_house or bool(
             re.search(
-                r"(?<!\\w)" + street_prefix
-                + r"(?=\\s|(?<=\\.))\\s*"
-                + word + r"(?:\\s+" + word + r"){0,3}?"
-                + r"\\s*,?\\s+" + number + r"(?![\\w:])",
+                r"(?<!\w)" + street_prefix
+                + r"(?=\s|(?<=\.))\s*"
+                + word + r"(?:\s+" + word + r"){0,3}?"
+                + r"\s*,?\s+" + number + r"(?![\w:])",
                 prepared,
                 re.IGNORECASE
             )
