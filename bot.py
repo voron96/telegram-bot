@@ -2779,7 +2779,7 @@ async def find_location_in_announcement(text):
                     r"(?:у|і|ою|ої|ій|ому|ім)$",
                     norm(station_match.group(0))
                 ))
-                if not (has_area_preposition and inflected_station_form and not has_explicit_metro_context):
+                if not (has_area_preposition and not has_explicit_metro_context):
                     add(
                         fallback_candidates, "metro",
                         station_match.group(0), query=station_match.group(0)
