@@ -422,7 +422,25 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             address_part,
             flags=re.IGNORECASE
         ).strip().strip(' «»"')
-        expected_object_norm = address_norm(expected_object_name)
+        # "ЖК" / "житловий комплекс" — тип об'єкта, а не частина його назви.
+        # Позначення може стояти як перед назвою, так і після неї.
+        def object_name_norm(value):
+            value = str(value or "").strip().strip(' «»"')
+            value = re.sub(
+                r"^(?:жк|житловий комплекс)\\s+",
+                "",
+                value,
+                flags=re.IGNORECASE
+            )
+            value = re.sub(
+                r"\\s+(?:жк|житловий комплекс)\\.?$",
+                "",
+                value,
+                flags=re.IGNORECASE
+            )
+            return address_norm(value)
+
+        expected_object_norm = object_name_norm(expected_object_name)
 
         # Відомі варіанти написання Вишневого в геокодерах.
         locality_variants = {
@@ -578,7 +596,7 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                         item.get("formatted") or ""
                                     ).split(",")[0].strip()
                                     accepted_names = {
-                                        address_norm(value)
+                                        object_name_norm(value)
                                         for value in (provider_name, formatted_first_part)
                                         if value
                                     }
