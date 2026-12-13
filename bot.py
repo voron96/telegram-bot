@@ -2653,7 +2653,7 @@ async def find_location_in_announcement(text):
     address_candidates = []
     fallback_candidates = []
 
-    def add(target, kind, name, house=None):
+    def add(target, kind, name, house=None, query=None):
         name = re.sub(r"\s+", " ", str(name or "")).strip(" ,.;:-")
         if not name:
             return
@@ -2675,7 +2675,10 @@ async def find_location_in_announcement(text):
         target.append({
             "kind": kind,
             "name": name,
-            "house": house
+            "house": house,
+            "query": query or (
+                f"{name} {house}" if house else name
+            )
         })
 
     known_localities = [
@@ -2904,8 +2907,13 @@ async def find_location_in_announcement(text):
                 re.IGNORECASE
             ),
 
-            # Окрема назва вулиці перед номером
-            # навіть усередині речення.
+            # Повна назва вулиці з кількох слів перед номером будинку.
+            re.compile(
+                r"(?<!\w)(" + word + r"(?:\s+" + word + r"){1,3})"
+                r"\s+(" + number + r")(?![\w:])",
+                re.IGNORECASE
+            ),
+            # Окрема коротка назва вулиці перед номером.
             re.compile(
                 r"(?<!\w)(" + word + r")"
                 r"\s+(" + number + r")(?![\w:])",
@@ -2944,7 +2952,7 @@ async def find_location_in_announcement(text):
                 ))
                 street_suffix = re.search(
                     r"(?:івська|ївська|инська|інська|ська|цька|зька|"
-                    r"ова|єва|ева|ина|іна|ів|їв)$",
+                    r"ова|єва|ева|ина|іна|ана|ола|ів|їв)$",
                     norm(street_name)
                 )
                 # "Освіти" — реальна назва вулиці, але її закінчення
@@ -2952,8 +2960,7 @@ async def find_location_in_announcement(text):
                 known_single_word_streets = {"освіти"}
 
                 if (
-                    len(street_words) == 1
-                    and not has_street_prefix
+                    not has_street_prefix
                     and not street_suffix
                     and norm(street_name) not in known_single_word_streets
                     and norm(street_name) not in dictionary_street_names
@@ -2993,6 +3000,7 @@ async def find_location_in_announcement(text):
                     "kind": "address",
                     "name": street_name,
                     "house": house_number,
+                    "query": match.group(0).strip(" ,.;:-"),
                     "_position": match.start()
                 })
 
@@ -3018,7 +3026,8 @@ async def find_location_in_announcement(text):
                 address_candidates,
                 item["kind"],
                 item["name"],
-                item["house"]
+                item["house"],
+                item.get("query")
             )
 
         # 2. Вулиця без номера, якщо є явний префікс.
@@ -3064,8 +3073,16 @@ async def find_location_in_announcement(text):
             station_pattern = (
                 r"(?<!\w)" + re.escape(norm(station)) + r"(?!\w)"
             )
-            if re.search(station_pattern, normalized_line):
-                add(fallback_candidates, "metro", station)
+            station_match = re.search(
+                r"(?<!\\w)" + re.escape(station) + r"(?!\\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if station_match:
+                add(
+                    fallback_candidates, "metro",
+                    station_match.group(0), query=station_match.group(0)
+                )
 
         # Російський варіант написання станції «Дорогожичі».
         # Нормалізуємо лише цю відому назву, не змінюючи інші слова оголошення.
@@ -3076,8 +3093,13 @@ async def find_location_in_announcement(text):
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
             )
-            if re.search(alias_pattern, normalized_line):
-                add(fallback_candidates, "metro", station)
+            alias_match = re.search(
+                r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if alias_match:
+                add(fallback_candidates, "metro", alias_match.group(0))
         
         # 5. Відомі орієнтири, помилкові назви та ЖК
 
@@ -3088,22 +3110,20 @@ async def find_location_in_announcement(text):
         housing_complex_found = False
 
         housing_patterns = [
-            # Обидва порядки слів; зберігаємо точний фрагмент оголошення.
-            r"\bжк\.?\s+республік(?:а|и|у|ою|і)\b",
-            r"\bреспублік(?:а|и|у|ою|і)\s+жк\.?\b"
+            # Універсально розпізнаємо ЖК, а не лише ЖК «Республіка».
+            r"(?<!\w)(?:жк\.?|житловий\s+комплекс)\s*[«\"']?("
+            + word + r"(?:\s+" + word + r"){0,3})(?:[»\"']|(?=\s*(?:[,;()]|$)))",
+            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+жк\.?(?!\w)",
         ]
 
         for pattern in housing_patterns:
             match = re.search(pattern, prepared, re.IGNORECASE)
             if match:
-                add(fallback_candidates, "poi", match.group(0))
+                add(fallback_candidates, "poi", match.group(0), query=match.group(0))
                 housing_complex_found = True
 
         # Перевіряємо звичайні назви орієнтирів.
         for place in known_places:
-            if place == "Республіка" and housing_complex_found:
-                continue
-
             place_pattern = (
                 r"(?<!\w)" + re.escape(norm(place)) + r"(?!\w)"
             )
@@ -3111,6 +3131,30 @@ async def find_location_in_announcement(text):
             match = re.search(place_pattern, prepared, re.IGNORECASE)
             if match:
                 add(fallback_candidates, "poi", match.group(0))
+
+        # Окрему назву «Республіка» розпізнаємо як пошуковий фрагмент,
+        # але не вирішуємо самі, який саме об'єкт має на увазі автор.
+        # Не витягуємо її з назви країни «Республіка Білорусь».
+        republic_match = re.search(
+            r"(?<!\w)(республіка|республика)(?!\w)"
+            r"(?!\s+(?:білорусь|беларусь|белоруссия)\b)",
+            prepared,
+            re.IGNORECASE
+        )
+        if republic_match:
+            republic_prefix = prepared[:republic_match.start()]
+            is_location_context = (
+                not republic_prefix.strip()
+                or bool(re.search(r"[,;:.()\-]\s*$", republic_prefix))
+                or bool(re.search(
+                    r"\b(?:біля|поруч|навпроти|на\s+території|"
+                    r"орієнтир|район|поблизу|жк|трц|тц)\s*$",
+                    republic_prefix,
+                    re.IGNORECASE
+                ))
+            )
+            if is_location_context:
+                add(fallback_candidates, "poi", republic_match.group(1))
 
         # 6. Медичні заклади.
         medical_re = re.compile(
@@ -3139,15 +3183,30 @@ async def find_location_in_announcement(text):
             r"(" + word + r"(?:\s+" + word + r"){0,3})",
             re.IGNORECASE
         )
+        mall_suffix_re = re.compile(
+            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+(?:ТРЦ|ТЦ)(?!\w)",
+            re.IGNORECASE
+        )
 
         for match in mall_re.finditer(prepared):
-            add(fallback_candidates, "mall", match.group(1).strip(" «\"'"))
+            add(fallback_candidates, "mall", match.group(0).strip(" ,.;:-"), query=match.group(0).strip(" ,.;:-"))
+
+        for match in mall_suffix_re.finditer(prepared):
+            add(fallback_candidates, "mall", match.group(0).strip(" ,.;:-"), query=match.group(0).strip(" ,.;:-"))
 
         # Відомі ТРЦ розпізнаємо і без слів "ТРЦ" або "ТЦ".
         for mall in known_malls:
             pattern = r"(?<!\w)" + re.escape(norm(mall)) + r"(?!\w)"
-            if re.search(pattern, normalized_line):
-                add(fallback_candidates, "mall", mall)
+            mall_match = re.search(
+                r"(?<!\w)" + re.escape(mall) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if mall_match:
+                add(
+                    fallback_candidates, "mall",
+                    mall_match.group(0), query=mall_match.group(0)
+                )
 
         # 8. Інші об'єкти, не торгові центри.
         poi_re = re.compile(
@@ -3178,16 +3237,32 @@ async def find_location_in_announcement(text):
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
             )
-            if re.search(alias_pattern, normalized_line):
-                add(fallback_candidates, "locality", locality)
+            alias_match = re.search(
+                r"(?<!\w)" + re.escape(alias) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if alias_match:
+                add(
+                    fallback_candidates, "locality",
+                    alias_match.group(0), query=alias_match.group(0)
+                )
 
         for locality in known_localities:
             locality_pattern = (
                 r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)"
             )
 
-            if re.search(locality_pattern, normalized_line):
-                add(fallback_candidates, "locality", locality)
+            locality_match = re.search(
+                r"(?<!\w)" + re.escape(locality) + r"(?!\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if locality_match:
+                add(
+                    fallback_candidates, "locality",
+                    locality_match.group(0), query=locality_match.group(0)
+                )
 
         # 10. Орієнтир після слів-підказок.
         context_re = re.compile(
@@ -3243,35 +3318,9 @@ async def find_location_in_announcement(text):
         return []
 
     queries = []
-
     for candidate in candidates:
-        kind = candidate["kind"]
-        place = candidate["name"]
-        house = candidate.get("house")
-
-        locality_is_kyiv = norm(locality_context) in {
-            "київ", "киев", "kyiv", "kiev"
-        }
-        location_suffix = (
-            "Київ"
-            if locality_is_kyiv or not locality_context
-            else f"{locality_context}, Київська область"
-        )
-
-        if kind == "address":
-            query = f"{place} {house}, {location_suffix}"
-        elif kind == "street":
-            query = f"вулиця {place}, {location_suffix}"
-        elif kind == "metro":
-            query = f"метро {place}, {location_suffix}"
-        elif kind == "mall":
-            query = f"ТРЦ {place}, {location_suffix}"
-        elif kind == "poi":
-            query = f"{place}, {location_suffix}"
-        else:
-            query = f"{place}, Київська область"
-
-        if query not in queries:
+        query = str(candidate.get("query") or candidate.get("name") or "").strip()
+        if query and query not in queries:
             queries.append(query)
 
     queries = queries[:1]
