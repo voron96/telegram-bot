@@ -2653,7 +2653,7 @@ async def find_location_in_announcement(text):
     address_candidates = []
     fallback_candidates = []
 
-    def add(target, kind, name, house=None):
+    def add(target, kind, name, house=None, query=None):
         name = re.sub(r"\s+", " ", str(name or "")).strip(" ,.;:-")
         if not name:
             return
@@ -2675,7 +2675,10 @@ async def find_location_in_announcement(text):
         target.append({
             "kind": kind,
             "name": name,
-            "house": house
+            "house": house,
+            "query": query or (
+                f"{name} {house}" if house else name
+            )
         })
 
     known_localities = [
@@ -2906,14 +2909,14 @@ async def find_location_in_announcement(text):
 
             # Повна назва вулиці з кількох слів перед номером будинку.
             re.compile(
-                r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){1,3})"
-                r"\\s+(" + number + r")(?![\\w:])",
+                r"(?<!\w)(" + word + r"(?:\s+" + word + r"){1,3})"
+                r"\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
             # Окрема коротка назва вулиці перед номером.
             re.compile(
                 r"(?<!\\w)(" + word + r")"
-                r"\\s+(" + number + r")(?![\\w:])",
+                r"\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
             # Тип вулиці може стояти після назви: "Столичне шосе, 103".
@@ -2997,6 +3000,7 @@ async def find_location_in_announcement(text):
                     "kind": "address",
                     "name": street_name,
                     "house": house_number,
+                    "query": match.group(0).strip(" ,.;:-"),
                     "_position": match.start()
                 })
 
@@ -3022,7 +3026,8 @@ async def find_location_in_announcement(text):
                 address_candidates,
                 item["kind"],
                 item["name"],
-                item["house"]
+                item["house"],
+                item.get("query")
             )
 
         # 2. Вулиця без номера, якщо є явний префікс.
@@ -3069,7 +3074,7 @@ async def find_location_in_announcement(text):
                 r"(?<!\w)" + re.escape(norm(station)) + r"(?!\w)"
             )
             if re.search(station_pattern, normalized_line):
-                add(fallback_candidates, "metro", station)
+                add(fallback_candidates, "metro", match.group(0))
 
         # Російський варіант написання станції «Дорогожичі».
         # Нормалізуємо лише цю відому назву, не змінюючи інші слова оголошення.
@@ -3093,15 +3098,15 @@ async def find_location_in_announcement(text):
 
         housing_patterns = [
             # Універсально розпізнаємо ЖК, а не лише ЖК «Республіка».
-            r"(?<!\\w)(?:жк\\.?|житловий\\s+комплекс)\\s*[«\\\"']?("
-            + word + r"(?:\\s+" + word + r"){0,3})(?:[»\\\"']|(?=\\s*(?:[,;()]|$)))",
-            r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){0,3})\\s+жк\\.?(?!\\w)",
+            r"(?<!\w)(?:жк\.?|житловий\s+комплекс)\s*[«\"']?("
+            + word + r"(?:\s+" + word + r"){0,3})(?:[»\"']|(?=\s*(?:[,;()]|$)))",
+            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+жк\.?(?!\w)",
         ]
 
         for pattern in housing_patterns:
             match = re.search(pattern, prepared, re.IGNORECASE)
             if match:
-                add(fallback_candidates, "poi", match.group(0))
+                add(fallback_candidates, "poi", match.group(0), query=match.group(0))
                 housing_complex_found = True
 
         # Перевіряємо звичайні назви орієнтирів.
@@ -3162,19 +3167,19 @@ async def find_location_in_announcement(text):
         mall_re = re.compile(
             r"(?<!\\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\\s+центр|"
             r"торгов(?:ий|ельний)\\s+комплекс)\\s*[«\\\"']?"
-            r"(" + word + r"(?:\\s+" + word + r"){0,3})",
+            r"(" + word + r"(?:\s+" + word + r"){0,3})",
             re.IGNORECASE
         )
         mall_suffix_re = re.compile(
-            r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){0,3})\\s+(?:ТРЦ|ТЦ)(?!\\w)",
+            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+(?:ТРЦ|ТЦ)(?!\w),
             re.IGNORECASE
         )
 
         for match in mall_re.finditer(prepared):
-            add(fallback_candidates, "mall", match.group(1).strip(" «\\\"'"))
+            add(fallback_candidates, "mall", match.group(0).strip(" ,.;:-"), query=match.group(0).strip(" ,.;:-"))
 
         for match in mall_suffix_re.finditer(prepared):
-            add(fallback_candidates, "mall", match.group(1).strip(" «\\\"'"))
+            add(fallback_candidates, "mall", match.group(0).strip(" ,.;:-"), query=match.group(0).strip(" ,.;:-"))
 
         # Відомі ТРЦ розпізнаємо і без слів "ТРЦ" або "ТЦ".
         for mall in known_malls:
@@ -3276,35 +3281,9 @@ async def find_location_in_announcement(text):
         return []
 
     queries = []
-
     for candidate in candidates:
-        kind = candidate["kind"]
-        place = candidate["name"]
-        house = candidate.get("house")
-
-        locality_is_kyiv = norm(locality_context) in {
-            "київ", "киев", "kyiv", "kiev"
-        }
-        location_suffix = (
-            "Київ"
-            if locality_is_kyiv or not locality_context
-            else f"{locality_context}, Київська область"
-        )
-
-        if kind == "address":
-            query = f"{place} {house}, {location_suffix}"
-        elif kind == "street":
-            query = f"вулиця {place}, {location_suffix}"
-        elif kind == "metro":
-            query = f"метро {place}, {location_suffix}"
-        elif kind == "mall":
-            query = f"ТРЦ {place}, {location_suffix}"
-        elif kind == "poi":
-            query = f"{place}, {location_suffix}"
-        else:
-            query = f"{place}, Київська область"
-
-        if query not in queries:
+        query = str(candidate.get("query") or candidate.get("name") or "").strip()
+        if query and query not in queries:
             queries.append(query)
 
     queries = queries[:1]
