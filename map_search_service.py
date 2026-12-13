@@ -30,7 +30,13 @@ MAP_MALL_ALIASES = {
     "lavina mall": "Lavina Mall",
     "гулівер": "Gulliver", "gulliver": "Gulliver",
     "оушен плаза": "Ocean Plaza", "океан плаза": "Ocean Plaza", "ocean plaza": "Ocean Plaza",
-    "караван": "ТРЦ Караван", "даринок": "Даринок", "скаймол": "SkyMall",
+    "караван": "ТРЦ Караван",
+    "даринок": "Даринок", "даррінок": "Даринок",
+    "бесарабка": "Бессарабський ринок", "бессарабка": "Бессарабський ринок",
+    "бесарабський ринок": "Бессарабський ринок",
+    "бессарабський ринок": "Бессарабський ринок",
+    "бессарабский рынок": "Бессарабський ринок",
+    "скаймол": "SkyMall",
     "skymall": "SkyMall", "дрім таун": "Dream Town", "дрімтаун": "Dream Town",
     "dream town": "Dream Town", "рівер молл": "River Mall", "ривер молл": "River Mall",
     "river mall": "River Mall", "cosmo multimall": "Cosmo Multimall",
@@ -584,10 +590,53 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                     results = await map_geoapify(session, canonical + ", Київ", {
                         "name": canonical, "city": "Kyiv", "country": "Ukraine", "type": "amenity"
                     })
-                    selected = map_best_match(results, canonical, lambda item: (
-                        (any(word in map_item_type(item) for word in ("shopping_mall", "mall", "commercial", "retail")) or map_is_poi(item))
-                        and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
-                    ))
+
+                    if canonical in ("Даринок", "Бессарабський ринок"):
+                        def is_kyiv_named_market(item):
+                            try:
+                                lat = float(item.get("lat") or 0)
+                                lon = float(item.get("lon") or 0)
+                            except (TypeError, ValueError):
+                                return False
+                            if not (50.20 <= lat <= 50.65 and 30.20 <= lon <= 30.90):
+                                return False
+                            candidate_text = map_norm(
+                                str(item.get("name") or "") + " " + str(item.get("label") or "")
+                            )
+                            if canonical == "Даринок":
+                                name_match = any(token in candidate_text for token in ("даринок", "даррінок", "darynok", "daryn"))
+                            else:
+                                name_match = any(token in candidate_text for token in ("бесараб", "бессараб", "bessarab"))
+                            return name_match and map_is_poi(item) and not (
+                                map_is_metro(item) or map_is_settlement(item) or map_is_street(item)
+                            )
+
+                        selected = next((item for item in results if is_kyiv_named_market(item)), None)
+                        if not selected:
+                            market_queries = (
+                                ("Даринок, Київ, Україна", "Darynok Market, Kyiv, Ukraine", "ринок Даринок Київ")
+                                if canonical == "Даринок" else
+                                ("Бессарабський ринок, Київ, Україна", "Bessarabsky Market, Kyiv, Ukraine", "Бесарабський ринок, Київ")
+                            )
+                            for market_query in market_queries:
+                                batch = await map_geoapify(session, market_query)
+                                results.extend(batch)
+                                selected = next((item for item in batch if is_kyiv_named_market(item)), None)
+                                if selected:
+                                    break
+                        print("MAP KYIV MARKET SEARCH:", {
+                            "requested": canonical,
+                            "selected": bool(selected),
+                            "candidates": [{
+                                "name": item.get("name"), "label": item.get("label"),
+                                "lat": item.get("lat"), "lon": item.get("lon")
+                            } for item in results if is_kyiv_named_market(item)][:8]
+                        }, flush=True)
+                    else:
+                        selected = map_best_match(results, canonical, lambda item: (
+                            (any(word in map_item_type(item) for word in ("shopping_mall", "mall", "commercial", "retail")) or map_is_poi(item))
+                            and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                        ))
 
             else:
                 # Послідовність як у ручному пошуку:
