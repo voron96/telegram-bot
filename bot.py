@@ -312,7 +312,7 @@ def is_job_seeker_message(text):
     value = re.sub(r"\s+", " ", value).strip()
 
     time_words = (
-        r"(?:на\\s+)?(?:сьогодні|сегодня|завтра|вечір|вечером|"
+        r"(?:на\s+)?(?:сьогодні|сегодня|завтра|вечір|вечером|"
         r"вечора|день|дня|ранок|утро|вихідні|выходные)"
     )
     work_nouns = (
@@ -321,12 +321,12 @@ def is_job_seeker_message(text):
         r"заробіт(?:ок|ку|ки)|заработ(?:ок|ка|ки))"
     )
     seeking_work = re.compile(
-        r"\\b(?:" + time_words + r"\\s+){0,3}"
-        r"(?:(?:я|ми|мы)\\s+)?"
-        r"(?:(?:та\\s+мій\\s+друг|і\\s+мій\\s+друг|с\\s+другом|с\\s+товарищем)\\s+)?"
-        r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\\b"
-        r"(?:\\s+\\w+){0,4}\\s+"
-        + work_nouns + r"\\b",
+        r"\b(?:" + time_words + r"\s+){0,3}"
+        r"(?:(?:я|ми|мы)\s+)?"
+        r"(?:(?:та\s+мій\s+друг|і\s+мій\s+друг|с\s+другом|с\s+товарищем)\s+)?"
+        r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\b"
+        r"(?:\s+\w+){0,4}\s+"
+        + work_nouns + r"\b",
         re.IGNORECASE
     )
     needs_work = re.compile(
@@ -377,7 +377,7 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             return value
 
         locality_match = re.search(
-            r",\\s*([^,]+?)(?:,\\s*Київська область)?$",
+            r",\s*([^,]+?)(?:,\s*Київська область)?$",
             search_address,
             re.IGNORECASE
         )
@@ -385,14 +385,14 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         address_part = search_address[:locality_match.start()].strip() if locality_match else search_address
 
         house_match = re.search(
-            r"\\s+(\\d+[а-яa-z]?(?:[-/]\\d+[а-яa-z]?)?)\\s*$",
+            r"\s+(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*$",
             address_part,
             re.IGNORECASE
         )
         requested_house = house_match.group(1).lower() if house_match else ""
         street_query = address_part[:house_match.start()].strip() if house_match else address_part
         street_query = re.sub(
-            r"^(?:вулиця|вул\\.?|улица|ул\\.?)\\s*",
+            r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
             "",
             street_query,
             flags=re.IGNORECASE
@@ -2573,21 +2573,21 @@ async def find_location_in_announcement(text):
     locality_hits = []
     for locality in known_localities:
         match = re.search(
-            r"(?<!\\w)" + re.escape(norm(locality)) + r"(?!\\w)",
+            r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)",
             normalized_original
         )
         if match:
             locality_hits.append((match.start(), -len(norm(locality)), locality))
     for alias, canonical in locality_aliases.items():
         match = re.search(
-            r"(?<!\\w)" + re.escape(norm(alias)) + r"(?!\\w)",
+            r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)",
             normalized_original
         )
         if match:
             locality_hits.append((match.start(), -len(norm(alias)), canonical))
     locality_context = min(locality_hits)[2] if locality_hits else ""
     explicit_street_context = bool(re.search(
-        r"(?<!\\w)" + street_prefix + r"(?!\\w)",
+        r"(?<!\w)" + street_prefix + r"(?!\w)",
         original,
         re.IGNORECASE
     ))
