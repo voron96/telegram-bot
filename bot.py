@@ -2562,6 +2562,25 @@ async def find_location_in_announcement(text):
         )
         if match:
             locality_hits.append((match.start(), -len(norm(alias)), canonical))
+    # Додатково зчитуємо довільний населений пункт після "м.", "місто",
+    # "село" або "смт", навіть якщо його ще немає в локальному списку.
+    explicit_locality_match = re.search(
+        r"(?<!\w)(?:м\.?|місто|село|смт|г\.?|город)\s+"
+        r"(.+?)(?=\s+(?:" + street_prefix + r")\b|[,;()\n]|$)",
+        original,
+        re.IGNORECASE
+    )
+    if explicit_locality_match:
+        explicit_locality = re.sub(
+            r"\s+", " ", explicit_locality_match.group(1)
+        ).strip(" .,-")
+        if explicit_locality:
+            locality_hits.append((
+                explicit_locality_match.start(),
+                -len(norm(explicit_locality)),
+                explicit_locality
+            ))
+
     locality_context = min(locality_hits)[2] if locality_hits else ""
     explicit_street_context = bool(re.search(
         r"(?<!\w)" + street_prefix + r"(?!\w)",
