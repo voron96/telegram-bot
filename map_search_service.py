@@ -17,315 +17,453 @@ def create_background_task(coro):
     task.add_done_callback(background_tasks.discard)
     return task
 
+
+# Класифікатори й псевдоніми синхронізовані з docs/map-search.js.
+MAP_MALL_ALIASES = {
+    "республіка": "Respublika Park", "республіка парк": "Respublika Park",
+    "ресубліка": "Respublika Park", "respublika": "Respublika Park",
+    "respublika park": "Respublika Park",
+    "ретровіль": "Ретровіль", "ретровиль": "Ретровіль",
+    "блокбастер": "Блокбастер", "лавіна": "Lavina Mall", "лавина": "Lavina Mall",
+    "гулівер": "Gulliver", "оушен плаза": "Ocean Plaza", "океан плаза": "Ocean Plaza",
+    "караван": "ТРЦ Караван", "даринок": "Даринок", "скаймол": "SkyMall",
+    "skymall": "SkyMall", "дрім таун": "Dream Town", "дрімтаун": "Dream Town",
+    "dream town": "Dream Town", "рівер молл": "River Mall", "ривер молл": "River Mall",
+    "river mall": "River Mall", "cosmo multimall": "Cosmo Multimall",
+    "арт молл": "Art Mall", "цум": "ЦУМ", "глобус": "Глобус",
+    "метроград": "Метроград", "променада центр": "Променада Центр",
+    "аладдін": "Аладдін", "new way": "New Way"
+}
+MAP_HEALTHCARE_ALIASES = {
+    "охматдит": "Охматдит", "оматдит": "Охматдит", "охмадит": "Охматдит",
+    "ахматдит": "Охматдит", "феофанія": "Клінічна лікарня Феофанія",
+    "феофания": "Клінічна лікарня Феофанія",
+    "лікарня феофанія": "Клінічна лікарня Феофанія",
+    "олександрівська лікарня": "Олександрівська клінічна лікарня",
+    "інститут серця": "Інститут серця", "институт сердца": "Інститут серця"
+}
+MAP_METRO_NAMES = [
+    "Академмістечко", "Житомирська", "Святошин", "Нивки", "Берестейська",
+    "Шулявська", "Політехнічний інститут", "Вокзальна", "Університет",
+    "Театральна", "Хрещатик", "Арсенальна", "Дніпро", "Гідропарк",
+    "Лівобережна", "Дарниця", "Чернігівська", "Лісова", "Сирець",
+    "Дорогожичі", "Лук’янівська", "Золоті ворота", "Палац спорту", "Кловська",
+    "Печерська", "Звіринецька", "Видубичі", "Славутич", "Осокорки", "Позняки",
+    "Харківська", "Вирлиця", "Бориспільська", "Червоний хутір", "Теремки",
+    "Іподром", "Виставковий центр", "Васильківська", "Голосіївська",
+    "Деміївська", "Либідська", "Палац Україна", "Олімпійська",
+    "Площа Українських Героїв", "Майдан Незалежності", "Поштова площа",
+    "Контрактова площа", "Тараса Шевченка", "Почайна", "Оболонь",
+    "Мінська", "Героїв Дніпра"
+]
+MAP_METRO_ALIASES = {
+    "лукяновку": "Лук’янівська", "лукянівку": "Лук’янівська",
+    "лукьяновку": "Лук’янівська", "лукяновка": "Лук’янівська",
+    "лукьяновка": "Лук’янівська", "лукянівка": "Лук’янівська",
+    "бориспільськку": "Бориспільська", "бориспільську": "Бориспільська",
+    "бориспольскую": "Бориспільська", "лісову": "Лісова", "лісовой": "Лісова",
+    "позняках": "Позняки", "позняків": "Позняки",
+    "осокорках": "Осокорки", "осокорків": "Осокорки"
+}
+
+def map_norm(value):
+    value = unicodedata.normalize("NFKC", str(value or "")).casefold().replace("ё", "е")
+    value = re.sub(r"[’'ʼ]", "", value)
+    value = re.sub(r"[-‐‑‒–—]", " ", value)
+    return re.sub(r"[^a-zа-яіїєґ0-9]+", " ", value).strip()
+
+def map_name_matches(found, wanted):
+    found, wanted = map_norm(found), map_norm(wanted)
+    if not found or not wanted:
+        return False
+    if found == wanted or found.startswith(wanted + " ") or found.endswith(" " + wanted) or (" " + wanted + " ") in (" " + found + " "):
+        return True
+    def close_word(a, b):
+        if a == b:
+            return True
+        if abs(len(a) - len(b)) > 1:
+            return False
+        i = j = errors = 0
+        while i < len(a) and j < len(b):
+            if a[i] == b[j]:
+                i += 1
+                j += 1
+            else:
+                errors += 1
+                if errors > 1:
+                    return False
+                if len(a) > len(b):
+                    i += 1
+                elif len(b) > len(a):
+                    j += 1
+                else:
+                    i += 1
+                    j += 1
+        return errors + int(i < len(a) or j < len(b)) <= 1
+    return all(any(close_word(word, candidate) for candidate in found.split()) for word in wanted.split())
+
+def map_item_type(item):
+    return " ".join(str(item.get(key) or "") for key in ("resultType", "objectClass", "addressType")).casefold()
+
+def map_is_street(item):
+    return any(x in map_item_type(item) for x in ("street", "road", "residential", "highway", "pedestrian", "living_street"))
+
+def map_is_settlement(item):
+    return any(x in map_item_type(item) for x in ("city", "town", "village", "municipality", "hamlet", "locality", "administrative", "place"))
+
+def map_is_metro(item):
+    lat, lon = float(item.get("lat") or 0), float(item.get("lon") or 0)
+    if not (50.20 <= lat <= 50.65 and 30.20 <= lon <= 30.90):
+        return False
+    typ = map_item_type(item)
+    name, label = map_norm(item.get("name")), map_norm(item.get("label"))
+    return any(x in typ for x in ("station", "subway", "metro")) or any(
+        x in name or x in label for x in ("станція метро", "станция метро", "метро")
+    )
+
+def map_is_poi(item):
+    return any(x in map_item_type(item) for x in (
+        "shop", "mall", "supermarket", "commercial", "retail", "amenity",
+        "hospital", "clinic", "pharmacy", "school", "university", "college",
+        "kindergarten", "restaurant", "cafe", "cinema", "theatre", "museum",
+        "attraction", "tourism", "leisure", "park", "sports", "stadium",
+        "station", "bus_station", "railway", "public_transport", "bank", "atm",
+        "post_office", "fuel", "marketplace", "office", "healthcare", "building"
+    ))
+
+def map_best_match(results, requested, predicate=None):
+    matches = []
+    for item in results:
+        name = item.get("name") or item.get("street") or item.get("label")
+        if (map_name_matches(name, requested) or map_name_matches(item.get("label"), requested)) and (predicate is None or predicate(item)):
+            matches.append(item)
+    def score(item):
+        name, label = map_norm(item.get("name")), map_norm(item.get("label"))
+        return (100 if name == map_norm(requested) else 70 if map_name_matches(name, requested) else 0) + (60 if label == map_norm(requested) else 35 if map_name_matches(label, requested) else 0) + (10 if map_is_poi(item) else 0) + (10 if map_is_settlement(item) else 0) + (5 if map_is_street(item) else 0)
+    matches.sort(key=score, reverse=True)
+    return matches[0] if matches else None
+
+def map_exact_respublika_park(item):
+    name = map_norm(item.get("name") or "")
+    if name.startswith("трц "):
+        name = name[4:]
+    if name.startswith("тц "):
+        name = name[3:]
+    return name in ("республіка парк", "respublika park")
+
+async def map_geoapify(session, query, structured=None):
+    api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
+    if not api_key:
+        return []
+    params = {"format": "json", "lang": "uk", "filter": "countrycode:ua",
+              "bias": "proximity:30.5234,50.4501", "limit": "20", "apiKey": api_key}
+    structured = structured or {}
+    if structured.get("name"):
+        params["name"] = structured["name"]
+    else:
+        params["text"] = query
+    for key in ("city", "country", "type"):
+        if structured.get(key):
+            params[key] = structured[key]
+    async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
+        if response.status != 200:
+            print("MAP SEARCH GEOAPIFY HTTP:", response.status, query, flush=True)
+            return []
+        data = await response.json()
+    output = []
+    for raw in data.get("results") or []:
+        try:
+            lat, lon = float(raw.get("lat") or 0), float(raw.get("lon") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
+            continue
+        output.append({
+            "lat": lat, "lon": lon, "label": raw.get("formatted") or raw.get("address_line1") or raw.get("name") or query,
+            "name": raw.get("name") or raw.get("street") or "", "street": raw.get("street") or "",
+            "housenumber": str(raw.get("housenumber") or "").casefold(),
+            "city": raw.get("city") or raw.get("town") or raw.get("village") or raw.get("municipality") or "",
+            "suburb": raw.get("suburb") or raw.get("district") or "",
+            "county": raw.get("county") or "", "resultType": raw.get("result_type") or "",
+            "objectClass": " ".join(raw.get("categories") or []),
+            "addressType": raw.get("result_type") or "", "source": "geoapify"
+        })
+    return output
+
+async def map_kyiv_gis(session, street, house):
+    if not street:
+        return []
+    layer = "0" if house else "1"
+    fields = "ukrnamef,addrnumb1,full_addr,full_addr_short,district1,addrcond" if house else "objectid,ukrnamef,codetype,districts,opysrozt,type_name"
+    where = "ukrnamef = '" + street.replace("'", "''") + "'"
+    if house:
+        where += " AND addrnumb1 = '" + house.replace("'", "''") + "'"
+    params = {"where": where, "outFields": fields, "returnGeometry": "true",
+              "outSR": "4326", "resultRecordCount": "20" if house else "50", "f": "json"}
+    endpoint = "https://gisserver-stage.kyivcity.gov.ua/mayno/rest/services/KYIV_API/%D0%90%D0%B4%D1%80%D0%B5%D1%81%D0%B8/MapServer/" + layer + "/query"
+    async with session.get(endpoint, params=params) as response:
+        if response.status != 200:
+            return []
+        data = await response.json()
+    results = []
+    for feature in data.get("features") or []:
+        attrs, geom = feature.get("attributes") or {}, feature.get("geometry") or {}
+        returned = str(attrs.get("ukrnamef") or "").strip()
+        if map_norm(returned) != map_norm(street):
+            continue
+        if house:
+            number = str(attrs.get("addrnumb1") or "").casefold().strip()
+            if number != house.casefold() or geom.get("x") is None or geom.get("y") is None:
+                continue
+            lon, lat = float(geom["x"]), float(geom["y"])
+            label = attrs.get("full_addr") or attrs.get("full_addr_short") or (returned + ", " + number + ", Київ")
+            results.append({"lat": lat, "lon": lon, "label": label, "name": returned, "street": returned,
+                "housenumber": number, "city": "Київ", "suburb": attrs.get("district1") or "",
+                "resultType": "address", "objectClass": "", "addressType": "address", "source": "kyiv-gis"})
+        else:
+            points = [p for path in (geom.get("paths") or []) for p in path]
+            if not points:
+                continue
+            lon, lat = points[len(points)//2][:2]
+            label = ", ".join(str(v) for v in (returned, attrs.get("opysrozt"), attrs.get("districts"), "Київ") if v)
+            results.append({"lat": float(lat), "lon": float(lon), "label": label, "name": returned,
+                "street": returned, "city": "Київ", "suburb": attrs.get("districts") or "",
+                "resultType": "street", "objectClass": "highway", "addressType": "road", "source": "kyiv-gis"})
+    return [x for x in results if 49.15 <= x["lat"] <= 51.85 and 29.15 <= x["lon"] <= 32.25]
+
+async def map_dictionary(session, street, house):
+    try:
+        async with session.post("http://127.0.0.1:" + str(MAP_PORT) + "/api/kyiv-dictionary-search",
+                                json={"street": street, "house": house}) as response:
+            data = await response.json()
+        result = data.get("result") or {}
+        if not data.get("found") or not result:
+            return None
+        return {"lat": float(result["lat"]), "lon": float(result["lon"]),
+            "label": result.get("label") or street, "name": result.get("name") or result.get("street") or street,
+            "street": result.get("street") or street, "housenumber": str(result.get("housenumber") or house).casefold(),
+            "city": "Київ", "resultType": result.get("resultType") or "dictionary_street",
+            "objectClass": "", "addressType": result.get("resultType") or "dictionary_street",
+            "source": "kyiv_dictionary", "exact": result.get("exact"), "message": result.get("message")}
+    except Exception as error:
+        print("MAP SEARCH DICTIONARY ERROR:", repr(error), flush=True)
+        return None
+
+
 async def resolve_pending_vacancy(request_id, search_address, chat_id=None, message_id=None):
-    """Фоновий пошуковий механізм карти: отримує текст і повертає координати для автозбереження."""
+    """Фоновий пошук використовує ті самі типи запитів, псевдоніми й правила відбору, що й режим перегляду."""
     try:
         with sqlite3.connect(MAP_DB) as db:
             db.row_factory = sqlite3.Row
             row = db.execute("SELECT text, message_timestamp FROM pending_map_requests WHERE request_id = ?", (request_id,)).fetchone()
         if not row:
             return
+        original = str(search_address or "").strip()
         with sqlite3.connect(MAP_DB) as db:
-            db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
+            db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (original, request_id))
 
-        # Розбираємо адресу окремо від населеного пункту.
-        # Для міст області не використовуємо київський словник вулиць.
-        import unicodedata
-
-        def address_norm(value):
-            value = unicodedata.normalize("NFKC", str(value or "")).casefold()
-            value = value.replace("ё", "е")
-            value = re.sub(r"[’'`]", "", value)
-            value = re.sub(r"[^a-zа-яіїєґ0-9]", "", value)
-            return value
-
-        locality_match = re.search(
-            r",\s*([^,]+?)(?:,\s*Київська область)?$",
-            search_address,
-            re.IGNORECASE
-        )
+        query = original
+        locality_match = re.search(r",\s*([^,]+?)(?:,\s*Київська область)?$", query, re.IGNORECASE)
         requested_locality = locality_match.group(1).strip() if locality_match else ""
-        address_part = search_address[:locality_match.start()].strip() if locality_match else search_address
+        if locality_match:
+            query = query[:locality_match.start()].strip()
 
-        house_match = re.search(
-            r"(?:\s+|,\s*)(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*$",
-            address_part,
-            re.IGNORECASE
-        )
-        requested_house = house_match.group(1).lower() if house_match else ""
-        street_query = address_part[:house_match.start()].strip() if house_match else address_part
-        street_query = re.sub(
-            r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
-            "",
-            street_query,
-            flags=re.IGNORECASE
-        ).strip()
+        explicit_metro = bool(re.match(r"^(?:станція метро|станция метро|метро)\s*", query, re.I))
+        explicit_city = bool(re.match(r"^(?:місто|м\.|село|селище|смт)\s*", query, re.I))
+        explicit_street = bool(re.match(r"^(?:вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*", query, re.I))
+        explicit_housing = bool(re.search(r"(?:^|\s)(?:жк\.?|житловий комплекс)(?:\s|$)", query, re.I))
+        explicit_healthcare = bool(re.search(r"(?:^|\s)(?:лікарня|клінічна лікарня|поліклініка|клініка|госпіталь|медичний центр|медцентр)(?:\s|$)", query, re.I))
+        explicit_mall = bool(re.search(r"(?:^|\s)(?:трц|тц|торговий центр|торговельний центр|shopping mall)(?:\s|$)", query, re.I))
 
-        # Для неадресних об'єктів фіксуємо саме шукану назву.
-        # Географічний суфікс (", Київ") не є частиною назви.
-        expected_object_name = re.sub(
-            r"^(?:(?:метро|станція метро|ст\.?\s*м\.?|ТРЦ|ТЦ|"
-            r"торговий центр|торговельний центр)\s+)",
-            "",
-            address_part,
-            flags=re.IGNORECASE
-        ).strip().strip(' «»"')
-        # "ЖК" / "житловий комплекс" — тип об'єкта, а не частина його назви.
-        # Позначення може стояти як перед назвою, так і після неї.
-        def object_name_norm(value):
-            value = str(value or "").strip().strip(' «»"')
-            value = re.sub(
-                r"^(?:жк|житловий комплекс)\s+",
-                "",
-                value,
-                flags=re.IGNORECASE
-            )
-            value = re.sub(
-                r"\s+(?:жк|житловий комплекс)\.?$",
-                "",
-                value,
-                flags=re.IGNORECASE
-            )
-            return address_norm(value)
+        query = re.sub(r"^(?:станція метро|станция метро|метро|місто|м\.|село|селище|смт|трц|тц|торговий центр|торговельний центр|shopping mall|жк\.?|житловий комплекс|лікарня|клінічна лікарня|поліклініка|клініка|госпіталь|медичний центр|медцентр|вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|пр-т|бульвар|б-р|провулок|пров\.?|площа|пл\.?)\s*", "", query, flags=re.I).strip()
+        query = re.sub(r"\s+(?:станція метро|станция метро|метро|місто|село|селище|смт|трц|тц|торговий центр|торговельний центр|shopping mall|житловий комплекс|клінічна лікарня|медичний центр|поліклініка|лікарня|клініка|госпіталь|медцентр|жк\.?|вулиця|вул\.?|улица|ул\.?|проспект|просп\.?|бульвар|провулок|площа)\s*$", "", query, flags=re.I).strip()
 
-        expected_object_norm = object_name_norm(expected_object_name)
+        house_match = re.search(r"(?:^|\s|,)(\d+[а-яa-z]?(?:/\d+[а-яa-z]?)?)\s*$", query, re.I)
+        requested_house = house_match.group(1).casefold() if house_match else ""
+        place_name = query[:house_match.start()].strip(" ,") if house_match else query.strip(" ,")
+        normalized_name = map_norm(place_name)
 
-        # Відомі варіанти написання Вишневого в геокодерах.
-        locality_variants = {
-            "київ": {"київ", "киев", "kyiv", "kiev"},
-            "вишневе": {"вишневе", "вишнево", "vyshneve", "vishneve"},
-            "ірпінь": {"ірпінь", "ирпень", "irpin"},
-            "бровари": {"бровари", "бровары", "brovary"},
-            "бориспіль": {"бориспіль", "борисполь", "boryspil", "borispol"},
-            "вишгород": {"вишгород", "вышгород", "vyshhorod", "vyshgorod"},
-            "буча": {"буча", "bucha"},
-            "боярка": {"боярка", "boyarka"},
-            "васильків": {"васильків", "васильков", "vasylkiv"},
-            "обухів": {"обухів", "обухов", "obukhiv"},
-            "гатне": {"гатне", "гатное", "hatne", "gatne"},
-        }
-        requested_locality_norm = address_norm(requested_locality)
-        expected_locality_names = locality_variants.get(
-            requested_locality_norm,
-            {requested_locality_norm} if requested_locality_norm else set()
-        )
+        requested_mall = "" if explicit_housing else MAP_MALL_ALIASES.get(normalized_name, "")
+        requested_healthcare = MAP_HEALTHCARE_ALIASES.get(normalized_name, "")
+        metro_name = MAP_METRO_ALIASES.get(normalized_name, "")
+        if not metro_name:
+            metro_name = next((name for name in MAP_METRO_NAMES if map_norm(name) == normalized_name), "")
+        if requested_mall:
+            place_name = requested_mall
+        if requested_healthcare:
+            place_name = requested_healthcare
+        if metro_name:
+            place_name = metro_name
 
-        is_street_search = bool(
-            requested_house or re.match(
-                r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
-                search_address,
-                re.IGNORECASE
-            )
-        )
+        is_address = bool(requested_house or explicit_street)
+        is_metro_query = not explicit_city and not explicit_street and not requested_house and bool(explicit_metro or metro_name)
+        is_healthcare_query = bool(explicit_healthcare or requested_healthcare)
+        is_housing_query = bool(explicit_housing)
+        is_mall_query = not explicit_housing and bool(requested_mall or explicit_mall)
+        is_settlement_query = explicit_city
 
-        latitude = longitude = None
-        label = search_address
+        timeout = aiohttp.ClientTimeout(total=12)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            selected = None
+            results = []
 
-        # Київський довідник дозволено використовувати лише для адрес Києва.
-        if is_street_search and (
-            not requested_locality or
-            requested_locality_norm in {"київ", "киев", "kyiv", "kiev"}
-        ):
-            try:
-                dictionary_street = street_query
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
-                    async with session.post(
-                        f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
-                        json={"street": dictionary_street, "house": requested_house}
-                    ) as response:
-                        data = await response.json()
-                        result = data.get("result") or {}
-                        print("MAP SEARCH DICTIONARY RESULT:", {
-                            "request_id": request_id,
-                            "query": search_address,
-                            "http_status": response.status,
-                            "found": data.get("found"),
-                            "match_type": result.get("matchType"),
-                            "result_type": result.get("resultType"),
-                            "exact": result.get("exact"),
-                            "message": result.get("message"),
-                            "label": result.get("label")
-                        }, flush=True)
-                        house_message = str(result.get("message") or "").casefold()
-                        nearby_house_estimate = (
-                            "між сусідніми адресами" in house_message
-                            or "найближчого будинку" in house_message
-                        )
-                        if data.get("found") and (
-                            result.get("matchType") == "exact"
-                            and (
-                                not requested_house
-                                or result.get("exact") is True
-                                or (
-                                    result.get("resultType") == "dictionary_address"
-                                    and nearby_house_estimate
-                                )
-                            )
-                        ):
-                            latitude, longitude = float(result["lat"]), float(result["lon"])
-                            label = str(result.get("label") or search_address)
-                        elif data.get("found"):
-                            print(
-                                "MAP SEARCH DICTIONARY: будинок не точний, шукаємо точний результат у Geoapify",
-                                search_address, flush=True
-                            )
-            except Exception as error:
-                print("MAP SEARCH DICTIONARY ERROR:", repr(error), flush=True)
+            if is_address:
+                street_query = place_name
+                locality_is_kyiv = not requested_locality or map_norm(requested_locality) in {"київ", "киев", "kyiv", "kiev"}
+                if locality_is_kyiv:
+                    provider_results = await asyncio.gather(
+                        map_kyiv_gis(session, street_query, requested_house),
+                        map_geoapify(session, original),
+                        return_exceptions=True
+                    )
+                    for provider_result in provider_results:
+                        if isinstance(provider_result, list):
+                            results.extend(provider_result)
+                        elif isinstance(provider_result, Exception):
+                            print("MAP SEARCH PROVIDER ERROR:", repr(provider_result), flush=True)
+                else:
+                    results = await map_geoapify(session, original)
 
-        # Geoapify — резервний провайдер. Приймаємо лише результат,
-        # де збігаються вулиця, номер будинку (якщо він є) та населений пункт.
-        if latitude is None or longitude is None:
-            api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
-            if api_key:
-                params = {
-                    "text": search_address,
-                    "format": "json",
-                    "lang": "uk",
-                    "filter": "countrycode:ua",
-                    "bias": "proximity:30.5234,50.4501",
-                    "limit": "20",
-                    "apiKey": api_key
-                }
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
-                    async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
-                        data = await response.json() if response.status == 200 else {}
-                        geoapify_results = data.get("results") or []
-                        rejected = {"outside_kyiv_region": 0, "street_mismatch": 0,
-                                    "house_mismatch": 0, "locality_mismatch": 0,
-                                    "object_name_mismatch": 0}
-                        print("MAP SEARCH GEOAPIFY RESPONSE:", {
-                            "request_id": request_id,
-                            "query": search_address,
-                            "http_status": response.status,
-                            "result_count": len(geoapify_results)
-                        }, flush=True)
-                        if response.status == 200:
-                            for item in geoapify_results:
-                                lat = float(item.get("lat") or 0)
-                                lon = float(item.get("lon") or 0)
-                                if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
-                                    rejected["outside_kyiv_region"] += 1
-                                    continue
+                if requested_house:
+                    for item in results:
+                        street_match = map_name_matches(item.get("street"), street_query) or map_name_matches(item.get("name"), street_query)
+                        if street_match and str(item.get("housenumber") or "").casefold() == requested_house:
+                            selected = item
+                            break
+                else:
+                    selected = map_best_match(results, street_query, map_is_street)
 
-                                # Geoapify не завжди заповнює поле "street":
-                                # для тієї самої вулиці назва може бути в "name"
-                                # або на початку "formatted". Перевіряємо ці поля,
-                                # але вимагаємо повну нормалізовану назву вулиці.
-                                provider_street_fields = [
-                                    item.get("street"),
-                                    item.get("name"),
-                                    str(item.get("formatted") or "").split(",")[0]
-                                ]
-                                requested_street_norm = address_norm(street_query)
-                                street_matches = bool(
-                                    requested_street_norm and any(
-                                        requested_street_norm in address_norm(value)
-                                        for value in provider_street_fields
-                                        if value
-                                    )
-                                )
-                                if is_street_search and not street_matches:
-                                    rejected["street_mismatch"] += 1
-                                    continue
+                if not selected and locality_is_kyiv:
+                    selected = await map_dictionary(session, street_query, requested_house)
 
-                                if requested_house:
-                                    provider_house = str(item.get("housenumber") or "").lower()
-                                    if provider_house != requested_house:
-                                        rejected["house_mismatch"] += 1
-                                        continue
+            elif is_metro_query:
+                results = await map_geoapify(session, original, {
+                    "name": place_name, "city": "Kyiv", "country": "Ukraine", "type": "amenity"
+                })
+                if not any(map_is_metro(item) and map_name_matches(item.get("name"), place_name) for item in results):
+                    results.extend(await map_geoapify(session, original))
+                selected = map_best_match(results, place_name, lambda item: map_is_metro(item) and not map_is_street(item) and not map_is_settlement(item))
 
-                                # Для POI/метро/ТРЦ приймаємо лише точну назву,
-                                # а не схожий об'єкт із додатковими словами.
-                                # "Республіка" не може збігтися з
-                                # "Республіка Білорусь".
-                                if not is_street_search and not requested_house:
-                                    provider_name = str(item.get("name") or "").strip()
-                                    formatted_first_part = str(
-                                        item.get("formatted") or ""
-                                    ).split(",")[0].strip()
-                                    accepted_names = {
-                                        object_name_norm(value)
-                                        for value in (provider_name, formatted_first_part)
-                                        if value
-                                    }
-                                    if (
-                                        not expected_object_norm
-                                        or expected_object_norm not in accepted_names
-                                    ):
-                                        rejected["object_name_mismatch"] += 1
-                                        continue
+            elif is_settlement_query:
+                results = await map_geoapify(session, place_name + ", Україна", {"type": "city"})
+                selected = map_best_match(results, place_name, map_is_settlement)
 
-                                if expected_locality_names:
-                                    locality_fields = [
-                                        item.get("city"), item.get("suburb"),
-                                        item.get("district"), item.get("county"),
-                                        item.get("municipality")
-                                    ]
-                                    provider_localities = {
-                                        address_norm(value) for value in locality_fields if value
-                                    }
-                                    formatted = address_norm(item.get("formatted") or "")
-                                    locality_matches = bool(
-                                        expected_locality_names & provider_localities
-                                    ) or any(
-                                        name and name in formatted
-                                        for name in expected_locality_names
-                                    )
-                                    if not locality_matches:
-                                        rejected["locality_mismatch"] += 1
-                                        continue
+            elif is_healthcare_query:
+                results = await map_geoapify(session, original, {
+                    "name": place_name, "city": "Kyiv", "country": "Ukraine", "type": "amenity"
+                })
+                def healthcare_match(item):
+                    typ = map_item_type(item)
+                    category = any(word in typ for word in ("healthcare", "hospital", "clinic", "doctors", "dentist", "medical"))
+                    exact_alias = bool(requested_healthcare) and (
+                        map_name_matches(item.get("name"), place_name) or map_name_matches(item.get("label"), place_name)
+                    )
+                    return (category or exact_alias) and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                selected = map_best_match(results, place_name, healthcare_match)
 
-                                latitude, longitude = lat, lon
-                                label = str(item.get("formatted") or search_address)
-                                print("MAP SEARCH GEOAPIFY ACCEPTED:", {
-                                    "request_id": request_id,
-                                    "query": search_address,
-                                    "label": label,
-                                    "lat": latitude,
-                                    "lon": longitude
-                                }, flush=True)
-                                break
-                        if latitude is None or longitude is None:
-                            print("MAP SEARCH GEOAPIFY NO MATCH:", {
-                                "request_id": request_id,
-                                "query": search_address,
-                                "rejected": rejected
-                            }, flush=True)
+            elif is_housing_query:
+                results = await map_geoapify(session, original, {
+                    "name": place_name, "city": "Kyiv", "country": "Ukraine"
+                })
+                def housing_match(item):
+                    raw_name = map_norm(item.get("name"))
+                    raw_label = map_norm(item.get("label"))
+                    name_match = re.match(r"^(?:жк|житловий комплекс) (.+)$", raw_name)
+                    label_match = re.search(r"(?:^| )(?:жк|житловий комплекс) (.+)$", raw_label)
+                    has_prefix = bool(name_match)
+                    housing_name = name_match.group(1) if name_match else ""
+                    label_name = label_match.group(1) if label_match else ""
+                    typ = map_item_type(item)
+                    category = any(word in typ for word in ("building", "residential", "apartments", "house"))
+                    return has_prefix and (
+                        map_name_matches(housing_name, place_name) or map_name_matches(label_name, place_name)
+                    ) and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item) and (
+                        category or "amenity" in typ or not typ
+                    )
+                selected = map_best_match(results, place_name, housing_match)
 
-        if latitude is None or longitude is None:
+            elif is_mall_query:
+                if requested_mall == "Respublika Park":
+                    # Та сама послідовність запитів і та сама перевірка назви, що в режимі перегляду.
+                    results = await map_geoapify(session, "Республіка Парк, Київ", {
+                        "name": "Республіка Парк", "city": "Kyiv", "country": "Ukraine", "type": "amenity"
+                    })
+                    selected = next((item for item in results if map_exact_respublika_park(item)
+                                     and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)), None)
+                    mall_queries = [
+                        "ЖК Республіка, Київ",
+                        "Respublika Park, Кільцева дорога, 1, Київ",
+                        "ТРЦ Respublika Park, Київ",
+                        "Respublika Park shopping mall, Kyiv, Ukraine",
+                        "Республіка Парк, Київ",
+                        "Respublika Park, Теремки, Київ"
+                    ]
+                    for mall_query in mall_queries:
+                        if selected:
+                            break
+                        batch = await map_geoapify(session, mall_query)
+                        results.extend(batch)
+                        selected = next((item for item in batch if map_exact_respublika_park(item)
+                                         and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)), None)
+                else:
+                    canonical = requested_mall or place_name
+                    results = await map_geoapify(session, canonical + ", Київ", {
+                        "name": canonical, "city": "Kyiv", "country": "Ukraine", "type": "amenity"
+                    })
+                    selected = map_best_match(results, canonical, lambda item: (
+                        (any(word in map_item_type(item) for word in ("shopping_mall", "mall", "commercial", "retail")) or map_is_poi(item))
+                        and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                    ))
+
+            else:
+                results = await map_geoapify(session, original)
+                selected = map_best_match(results, place_name, lambda item: (
+                    map_is_poi(item) and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                ))
+                if not selected:
+                    selected = map_best_match(results, place_name, lambda item: (
+                        not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                    ))
+
+            if not selected:
+                print("MAP SEARCH FAILED:", {
+                    "request_id": request_id, "query": original,
+                    "query_type": "address" if is_address else "mall" if is_mall_query else
+                                  "housing" if is_housing_query else "healthcare" if is_healthcare_query else
+                                  "metro" if is_metro_query else "settlement" if is_settlement_query else "poi",
+                    "candidate_count": len(results),
+                    "candidates": [{
+                        "name": str(item.get("name") or "")[:100],
+                        "label": str(item.get("label") or "")[:180],
+                        "type": map_item_type(item)[:120],
+                        "lat": item.get("lat"), "lon": item.get("lon")
+                    } for item in results[:8]]
+                }, flush=True)
+                await asyncio.sleep(8)
+                with sqlite3.connect(MAP_DB) as db:
+                    still_pending = db.execute("SELECT 1 FROM pending_map_requests WHERE request_id = ?", (request_id,)).fetchone()
+                if still_pending:
+                    create_background_task(resolve_pending_vacancy(request_id, search_address, chat_id, message_id))
+                return
+
+            latitude, longitude = float(selected["lat"]), float(selected["lon"])
+            if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
+                print("MAP SEARCH REJECTED OUTSIDE REGION:", original, latitude, longitude, flush=True)
+                return
+
+            auto_save_at = float(row["message_timestamp"] or datetime.utcnow().timestamp()) + 60
+            label = str(selected.get("label") or original)
             with sqlite3.connect(MAP_DB) as db:
-                db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
-            print("MAP SEARCH FAILED:", {
-                "request_id": request_id,
-                "reason": "no_provider_returned_acceptable_coordinates",
-                "original_text": str(row["text"] or ""),
-                "extracted_query": search_address,
-                "provider_diagnostics": "see dictionary and Geoapify diagnostics above"
+                db.execute("""
+                    UPDATE pending_map_requests
+                    SET search_address = ?, latitude = ?, longitude = ?, label = ?, auto_save_at = ?
+                    WHERE request_id = ?
+                """, (original, latitude, longitude, label, auto_save_at, request_id))
+            print("MAP SEARCH READY:", {
+                "request_id": request_id, "query": original,
+                "selected_name": selected.get("name"), "selected_label": label,
+                "selected_type": map_item_type(selected), "source": selected.get("source"),
+                "lat": latitude, "lon": longitude, "auto_save_at": auto_save_at
             }, flush=True)
-            await asyncio.sleep(8)
-            with sqlite3.connect(MAP_DB) as db:
-                still_pending = db.execute(
-                    "SELECT 1 FROM pending_map_requests WHERE request_id = ?",
-                    (request_id,)
-                ).fetchone()
-            if still_pending:
-                create_background_task(
-                    resolve_pending_vacancy(request_id, search_address, chat_id, message_id)
-                )
-            return
-        if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
-            print("MAP SEARCH: координати поза Києвом та областю", flush=True)
-            return
-
-        auto_save_at = float(row["message_timestamp"] or datetime.utcnow().timestamp()) + 60
-        with sqlite3.connect(MAP_DB) as db:
-            db.execute("""
-                UPDATE pending_map_requests
-                SET search_address = ?, latitude = ?, longitude = ?, label = ?, auto_save_at = ?
-                WHERE request_id = ?
-            """, (search_address, latitude, longitude, label, auto_save_at, request_id))
-        print("MAP SEARCH READY:", {"request_id": request_id, "address": search_address,
-              "lat": latitude, "lon": longitude, "auto_save_at": auto_save_at}, flush=True)
-
     except Exception as error:
         print("MAP SEARCH ERROR:", request_id, repr(error), flush=True)
