@@ -2755,7 +2755,7 @@ async def find_location_in_announcement(text):
                 r"(?<!\w)" + re.escape(norm(station)) + r"(?!\w)"
             )
             station_match = re.search(
-                r"(?<!\\w)" + re.escape(station) + r"(?!\\w)",
+                r"(?<!\w)" + re.escape(station) + r"(?!\w)",
                 prepared,
                 re.IGNORECASE
             )
@@ -2766,12 +2766,12 @@ async def find_location_in_announcement(text):
                 before_station = prepared[:station_match.start()]
                 clause_prefix = re.split(r"[,;.!?()]", before_station)[-1]
                 has_explicit_metro_context = bool(re.search(
-                    r"(?:метро|станц(?:ія|ії)\\s+метро|ст\\.?\\s*м\\.?)\\s*$",
+                    r"(?:метро|станц(?:ія|ії)\s+метро|ст\\.?\s*м\\.?)\s*$",
                     clause_prefix,
                     re.IGNORECASE
                 ))
                 has_area_preposition = bool(re.search(
-                    r"(?:^|\\s)(?:на|у|в|біля|поруч|поблизу)\\s*$",
+                    r"(?:^|\s)(?:на|у|в|біля|поруч|поблизу)\s*$",
                     clause_prefix,
                     re.IGNORECASE
                 ))
