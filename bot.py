@@ -1853,7 +1853,116 @@ async def is_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     member = await context.bot.get_chat_member(CHAT_ID, update.effective_user.id)
     return member.status in ("administrator", "creator")
 
+def init_bot_message_cleanup_db():
+    with sqlite3.connect(MAP_DB) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS bot_message_deletions (
+                chat_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                delete_at REAL NOT NULL,
+                next_attempt_at REAL NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, message_id)
+            )
+        """)
+
+
+def schedule_bot_message_deletion(chat_id, message_id):
+    delete_at = datetime.utcnow().timestamp() + 12 * 60 * 60
+    with sqlite3.connect(MAP_DB) as db:
+        db.execute("""
+            INSERT OR IGNORE INTO bot_message_deletions
+            (chat_id, message_id, delete_at, next_attempt_at)
+            VALUES (?, ?, ?, ?)
+        """, (int(chat_id), int(message_id), delete_at, delete_at))
+
+
+def track_bot_outgoing_messages(bot):
+    # Реєструємо всі повідомлення, які бот надсилає саме в робочу групу або канал.
+    methods = (
+        "send_message", "send_photo", "send_video", "send_animation",
+        "send_audio", "send_document", "send_voice", "send_video_note",
+        "send_sticker", "send_location", "send_venue", "send_contact",
+        "send_poll", "send_dice", "send_media_group"
+    )
+    for method_name in methods:
+        original = getattr(bot, method_name, None)
+        if original is None or getattr(original, "_cleanup_wrapped", False):
+            continue
+
+        async def tracked_send(*args, __original=original, **kwargs):
+            result = await __original(*args, **kwargs)
+            messages = result if isinstance(result, (list, tuple)) else [result]
+            for sent_message in messages:
+                try:
+                    if (
+                        sent_message
+                        and getattr(sent_message, "chat", None)
+                        and sent_message.chat.id in (CHAT_ID, CHANNEL_ID)
+                        and getattr(sent_message, "message_id", None)
+                    ):
+                        schedule_bot_message_deletion(
+                            sent_message.chat.id, sent_message.message_id
+                        )
+                except Exception as error:
+                    print("BOT MESSAGE CLEANUP REGISTER ERROR:", repr(error), flush=True)
+            return result
+
+        tracked_send._cleanup_wrapped = True
+        setattr(bot, method_name, tracked_send)
+
+
+async def bot_message_cleanup_worker(app):
+    # Час видалення зберігається в SQLite на постійному Railway volume.
+    while True:
+        now = datetime.utcnow().timestamp()
+        try:
+            with sqlite3.connect(MAP_DB) as db:
+                rows = db.execute("""
+                    SELECT chat_id, message_id
+                    FROM bot_message_deletions
+                    WHERE next_attempt_at <= ?
+                    ORDER BY delete_at
+                    LIMIT 100
+                """, (now,)).fetchall()
+
+            for chat_id, message_id in rows:
+                try:
+                    await app.bot.delete_message(
+                        chat_id=chat_id, message_id=message_id
+                    )
+                    with sqlite3.connect(MAP_DB) as db:
+                        db.execute(
+                            "DELETE FROM bot_message_deletions WHERE chat_id = ? AND message_id = ?",
+                            (chat_id, message_id)
+                        )
+                    print("BOT MESSAGE DELETED AFTER 12 HOURS:", chat_id, message_id, flush=True)
+                except Exception as error:
+                    error_text = str(error).lower()
+                    if "message to delete not found" in error_text or "message_id_invalid" in error_text:
+                        with sqlite3.connect(MAP_DB) as db:
+                            db.execute(
+                                "DELETE FROM bot_message_deletions WHERE chat_id = ? AND message_id = ?",
+                                (chat_id, message_id)
+                            )
+                    else:
+                        with sqlite3.connect(MAP_DB) as db:
+                            db.execute("""
+                                UPDATE bot_message_deletions
+                                SET attempts = attempts + 1, next_attempt_at = ?
+                                WHERE chat_id = ? AND message_id = ?
+                            """, (now + 300, chat_id, message_id))
+                        print("BOT MESSAGE DELETE RETRY:", chat_id, message_id, repr(error), flush=True)
+        except Exception as error:
+            print("BOT MESSAGE CLEANUP WORKER ERROR:", repr(error), flush=True)
+
+        await asyncio.sleep(15)
+
+
 async def delete_later(msg, sec):
+    # Для робочої групи та каналу діє єдиний 12-годинний таймер із постійної черги.
+    if getattr(msg, "chat", None) and msg.chat.id in (CHAT_ID, CHANNEL_ID):
+        return
     await asyncio.sleep(sec)
     try:
         await msg.delete()
@@ -3299,8 +3408,12 @@ async def post_init(app):
 
     map_bot = app.bot
 
+    init_bot_message_cleanup_db()
+    track_bot_outgoing_messages(app.bot)
+
     map_runner = await start_map_server()
 
+    create_background_task(bot_message_cleanup_worker(app))
     create_background_task(daily_scheduler(app))
     create_background_task(scheduled_posts_worker(app))
     create_background_task(expire_vacancy_buttons(app))
