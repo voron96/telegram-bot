@@ -308,6 +308,48 @@ async function searchAddress() {
     ? query.slice(0, houseMatch.index).trim()
     : query;
 
+  // Нормалізуємо відмінки назв районів і вулиць до базової назви.
+  // Для вулиць примусово вмикаємо вуличний пошук, щоб POI на цій
+  // вулиці (наприклад, магазин «Сенс на Хрещатику») не підміняв саму вулицю.
+  const locationFormAliases = {
+    'хрещатику': { name: 'Хрещатик', kind: 'street' },
+    'хрещатика': { name: 'Хрещатик', kind: 'street' },
+    'освіті': { name: 'Освіти', kind: 'street' },
+    'освіту': { name: 'Освіти', kind: 'street' },
+    'березняках': { name: 'Березняки', kind: 'area' },
+    'березняків': { name: 'Березняки', kind: 'area' },
+    'троєщині': { name: 'Троєщина', kind: 'area' },
+    'троещине': { name: 'Троєщина', kind: 'area' },
+    'оболоні': { name: 'Оболонь', kind: 'area' },
+    'позняках': { name: 'Позняки', kind: 'area' },
+    'осокорках': { name: 'Осокорки', kind: 'area' },
+    'дарниці': { name: 'Дарниця', kind: 'area' },
+    'нивках': { name: 'Нивки', kind: 'area' },
+    'святошині': { name: 'Святошин', kind: 'area' },
+    'печерську': { name: 'Печерськ', kind: 'area' },
+    'соломянці': { name: 'Солом’янка', kind: 'area' },
+    'соломянці': { name: 'Солом’янка', kind: 'area' },
+    'виноградарі': { name: 'Виноградар', kind: 'area' },
+    'бортничах': { name: 'Бортничі', kind: 'area' },
+    'лісовому': { name: 'Лісовий масив', kind: 'area' }
+  };
+  let areaSearchIntent = false;
+  const locationForm = locationFormAliases[normalize(placeName)];
+  if (locationForm) {
+    placeName = locationForm.name;
+    if (locationForm.kind === 'street') {
+      explicitStreet = true;
+    } else if (locationForm.kind === 'area') {
+      areaSearchIntent = true;
+      explicitStreet = false;
+    }
+    sendSearchLog('location_form_normalized', {
+      original: query,
+      normalized: placeName,
+      kind: locationForm.kind
+    });
+  }
+
   const mallAliases = {
     'республіка': 'Respublika Park', 'республіка парк': 'Respublika Park',
     'ресубліка': 'Respublika Park', 'respublika': 'Respublika Park',
@@ -882,15 +924,17 @@ async function searchAddress() {
       Boolean(requestedHealthcare) || isKnownHealthcareSearchText(searchText);
     const isHousingComplexRequest = explicitHousingComplex ||
       isHousingComplexSearchText(searchText);
+    const isAreaRequest = areaSearchIntent;
     let allResults = [];
     let shouldCacheResults = true;
 
     if (isMetroQuery || isMallRequest || isSettlementRequest ||
-        isHealthcareRequest || isHousingComplexRequest) {
+        isHealthcareRequest || isHousingComplexRequest || isAreaRequest) {
       const reason = isMetroQuery ? 'metro_query' :
         isMallRequest ? 'mall_query' :
         isSettlementRequest ? 'settlement_query' :
-        isHealthcareRequest ? 'healthcare_query' : 'housing_complex_query';
+        isHealthcareRequest ? 'healthcare_query' :
+        isHousingComplexRequest ? 'housing_complex_query' : 'area_query';
       sendSearchLog('provider_dispatch', {
         searchText,
         providers: ['geoapify'],
@@ -933,6 +977,24 @@ async function searchAddress() {
                 name: String(item.name || '').slice(0, 100),
                 label: String(item.label || '').slice(0, 180),
                 type: String(item.resultType || '').slice(0, 80),
+                lat: item.lat,
+                lon: item.lon
+              };
+            })
+          });
+        } else if (isAreaRequest) {
+          // Район/масив шукаємо окремо від POI, щоб не прийняти
+          // магазин або установу, у назві якої лише згадується район.
+          allResults = await searchGeoapify(placeName + ', Київ');
+          sendSearchLog('area_provider_results', {
+            requested: placeName,
+            resultCount: allResults.length,
+            candidates: allResults.slice(0, 10).map(function(item) {
+              return {
+                name: String(item.name || '').slice(0, 100),
+                label: String(item.label || '').slice(0, 180),
+                type: String(item.resultType || '').slice(0, 80),
+                suburb: String(item.suburb || '').slice(0, 80),
                 lat: item.lat,
                 lon: item.lon
               };
@@ -1521,6 +1583,29 @@ async function searchAddress() {
     );
   }
 
+  function isAreaResult(item) {
+    const type = getItemType(item);
+    const wanted = normalize(placeName);
+    const name = normalize(item.name || '');
+    const labelFirst = normalize(String(item.label || '').split(',')[0]);
+    const suburb = normalize(item.suburb || '');
+    const areaType = /(?:district|suburb|neighbou?rhood|quarter|borough|city_district)/iu.test(type);
+    const exactName = name === wanted || labelFirst === wanted || suburb === wanted;
+    return areaType && exactName &&
+      !isMetro(item) && !isSettlement(item) && !isStreet(item) && !isPOI(item);
+  }
+
+  function findArea(results) {
+    const matches = results.filter(isAreaResult);
+    matches.sort(function(a, b) {
+      const score = item =>
+        (normalize(item.name) === normalize(placeName) ? 100 : 0) +
+        (normalize(String(item.label || '').split(',')[0]) === normalize(placeName) ? 50 : 0);
+      return score(b) - score(a);
+    });
+    return matches[0] || null;
+  }
+
   // --------------------------------------------------
   // 12. ПОШУК ТРЦ, МАГАЗИНІВ ТА ІНШИХ ОБ'ЄКТІВ
   // --------------------------------------------------
@@ -2043,7 +2128,13 @@ async function searchAddress() {
       // ПОШУК МІСТ І НАСЕЛЕНИХ ПУНКТІВ
       // --------------------------------------------------
 
-      if (!selectedPlace && !explicitStreet) {
+      if (!selectedPlace && areaSearchIntent) {
+        setStatus('🗺️ Шукаємо район або житловий масив...');
+        selectedPlace = findArea(results);
+        if (selectedPlace) resultMessage = '🗺️ Знайдено район або масив:';
+      }
+
+      if (!selectedPlace && !explicitStreet && !areaSearchIntent) {
         setStatus('🏙️ Шукаємо населений пункт...');
 
         selectedPlace = findSettlement(results);
@@ -2068,7 +2159,7 @@ async function searchAddress() {
         if (selectedPlace) resultMessage = '🏥 Знайдено медичний заклад:';
       }
 
-      if (!selectedPlace && !explicitHousingComplex) {
+      if (!selectedPlace && !explicitHousingComplex && !explicitStreet && !areaSearchIntent) {
         setStatus(isMallQuery
           ? '🛍️ Шукаємо торговий центр...'
           : 'Шукаємо торгові центри та інші об’єкти...');
@@ -2106,7 +2197,7 @@ async function searchAddress() {
 
       // Якщо це вулиця — шукаємо її.
 
-      if (!selectedPlace && !explicitHousingComplex) {
+      if (!selectedPlace && !explicitHousingComplex && !areaSearchIntent) {
         setStatus('Шукаємо вулицю...');
 
         selectedPlace = findStreet(results);
@@ -2120,7 +2211,7 @@ async function searchAddress() {
       // який сервіс повернув без зрозумілої категорії.
       // Не приймаємо за нього вулиці та населені пункти.
 
-      if (!selectedPlace && !explicitHousingComplex) {
+      if (!selectedPlace && !explicitHousingComplex && !areaSearchIntent && !explicitStreet) {
         selectedPlace = bestMatch(
           results,
           placeName,
