@@ -355,27 +355,134 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                 (search_address, request_id)
             )
 
-        house_match = re.search(r"\s(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*,?\s*Київ$", search_address, re.IGNORECASE)
-        street_query = re.sub(r"\s+\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?\s*,?\s*Київ$", "", search_address, flags=re.IGNORECASE).strip()
+        # Розбираємо адресу окремо від населеного пункту.
+        # Для міст області не використовуємо київський словник вулиць.
+        import unicodedata
+
+        def address_norm(value):
+            value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+            value = value.replace("ё", "е")
+            value = re.sub(r"[’'`]", "", value)
+            value = re.sub(r"[^a-zа-яіїєґ0-9]", "", value)
+            return value
+
+        locality_match = re.search(
+            r",\\s*([^,]+?)(?:,\\s*Київська область)?$",
+            search_address,
+            re.IGNORECASE
+        )
+        requested_locality = locality_match.group(1).strip() if locality_match else ""
+        address_part = search_address[:locality_match.start()].strip() if locality_match else search_address
+
+        house_match = re.search(
+            r"\\s+(\\d+[а-яa-z]?(?:[-/]\\d+[а-яa-z]?)?)\\s*$",
+            address_part,
+            re.IGNORECASE
+        )
+        requested_house = house_match.group(1).lower() if house_match else ""
+        street_query = address_part[:house_match.start()].strip() if house_match else address_part
+        street_query = re.sub(
+            r"^(?:вулиця|вул\\.?|улица|ул\\.?)\\s*",
+            "",
+            street_query,
+            flags=re.IGNORECASE
+        ).strip()
+
+        # Відомі варіанти написання Вишневого в геокодерах.
+        locality_variants = {
+            "вишневе": {"вишневе", "вишнево", "vyshneve", "vishneve"},
+            "ірпінь": {"ірпінь", "ирпень", "irpin"},
+            "бровари": {"бровари", "бровары", "brovary"},
+            "бориспіль": {"бориспіль", "борисполь", "boryspil", "borispol"},
+            "вишгород": {"вишгород", "вышгород", "vyshhorod", "vyshgorod"},
+            "буча": {"буча", "bucha"},
+            "боярка": {"боярка", "boyarka"},
+            "васильків": {"васильків", "васильков", "vasylkiv"},
+            "обухів": {"обухів", "обухов", "obukhiv"},
+            "гатне": {"гатне", "гатное", "hatne", "gatne"},
+        }
+        requested_locality_norm = address_norm(requested_locality)
+        expected_locality_names = locality_variants.get(
+            requested_locality_norm,
+            {requested_locality_norm} if requested_locality_norm else set()
+        )
+
         latitude = longitude = None
         label = search_address
 
-        # Використовуємо той самий локальний довідник, що й карта.
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
-                async with session.post(
-                    f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
-                    json={"street": street_query, "house": house_match.group(1) if house_match else ""}
-                ) as response:
-                    data = await response.json()
-                    result = data.get("result") or {}
-                    if data.get("found"):
-                        latitude, longitude = float(result["lat"]), float(result["lon"])
-                        label = str(result.get("label") or search_address)
-        except Exception as error:
-            print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
+        # Київський довідник дозволено використовувати лише для адрес Києва.
+        if not requested_locality or requested_locality_norm in {"київ", "киев", "kyiv", "kiev"}:
+            try:
+                dictionary_street = street_query
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                    async with session.post(
+                        f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
+                        json={"street": dictionary_street, "house": requested_house}
+                    ) as response:
+                        data = await response.json()
+                        result = data.get("result") or {}
+                        if data.get("found"):
+                            latitude, longitude = float(result["lat"]), float(result["lon"])
+                            label = str(result.get("label") or search_address)
+            except Exception as error:
+                print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
 
-        # Резервний пошук через Geoapify, ключ залишається на сервері.
+        # Geoapify — резервний провайдер. Приймаємо лише результат,
+        # де збігаються вулиця, номер будинку (якщо він є) та населений пункт.
+        if latitude is None or longitude is None:
+            api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
+            if api_key:
+                params = {
+                    "text": search_address,
+                    "format": "json",
+                    "lang": "uk",
+                    "filter": "countrycode:ua",
+                    "bias": "proximity:30.5234,50.4501",
+                    "limit": "20",
+                    "apiKey": api_key
+                }
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                    async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
+                        if response.status == 200:
+                            data = await response.json()
+                            for item in data.get("results") or []:
+                                lat = float(item.get("lat") or 0)
+                                lon = float(item.get("lon") or 0)
+                                if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
+                                    continue
+
+                                provider_street = str(item.get("street") or "")
+                                if street_query and address_norm(street_query) not in address_norm(provider_street):
+                                    continue
+
+                                if requested_house:
+                                    provider_house = str(item.get("housenumber") or "").lower()
+                                    if provider_house != requested_house:
+                                        continue
+
+                                if expected_locality_names:
+                                    locality_fields = [
+                                        item.get("city"), item.get("suburb"),
+                                        item.get("district"), item.get("county"),
+                                        item.get("municipality")
+                                    ]
+                                    provider_localities = {
+                                        address_norm(value) for value in locality_fields if value
+                                    }
+                                    formatted = address_norm(item.get("formatted") or "")
+                                    locality_matches = bool(
+                                        expected_locality_names & provider_localities
+                                    ) or any(
+                                        name and name in formatted
+                                        for name in expected_locality_names
+                                    )
+                                    if not locality_matches:
+                                        continue
+
+                                latitude, longitude = lat, lon
+                                label = str(item.get("formatted") or search_address)
+                                break
+
         if latitude is None or longitude is None:
             api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
             if api_key:
