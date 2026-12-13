@@ -3300,6 +3300,7 @@ async def post_init(app):
     map_runner = await start_map_server()
 
     create_background_task(daily_scheduler(app))
+    create_background_task(scheduled_posts_worker(app))
     create_background_task(expire_vacancy_buttons(app))
     create_background_task(cleanup_expired_map_requests(app))
     create_background_task(auto_save_pending_vacancy_markers(app))
@@ -3669,8 +3670,56 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         or not user
         or user.id != OWNER_ID
         or user.id not in admin_sessions
-        or not context.user_data.get("waiting_for_publication")
     ):
+        return
+
+    if context.user_data.get("waiting_for_schedule_time"):
+        value = (message.text or "").strip()
+        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+            await message.reply_text("Введи час у форматі ГГ:ХХ, наприклад 14:00. Публікація буде завтра за київським часом.")
+            return
+
+        target_chat_id = context.user_data.get("post_target_chat_id")
+        draft = context.user_data.get("post_draft")
+        if not target_chat_id or not draft:
+            context.user_data["waiting_for_schedule_time"] = False
+            await message.reply_text("Чернетку не знайдено. Почни створення заново командою /post.")
+            return
+
+        now_kyiv = datetime.utcnow() + KIEV_OFFSET
+        hour, minute = map(int, value.split(":"))
+        scheduled_at = (now_kyiv + timedelta(days=1)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0
+        )
+        try:
+            with sqlite3.connect(MAP_DB) as db:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS scheduled_posts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        target_chat_id INTEGER NOT NULL,
+                        scheduled_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                """)
+                db.execute(
+                    "INSERT INTO scheduled_posts (target_chat_id, scheduled_at, payload_json, created_at) VALUES (?, ?, ?, ?)",
+                    (target_chat_id, scheduled_at.isoformat(), json.dumps(draft, ensure_ascii=False), now_kyiv.isoformat())
+                )
+            context.user_data["waiting_for_schedule_time"] = False
+            context.user_data.pop("post_draft", None)
+            context.user_data.pop("post_target_chat_id", None)
+            admin_sessions.discard(user.id)
+            destination = "чаті" if target_chat_id == CHAT_ID else "каналі"
+            await message.reply_text(
+                f"🗓 Публікацію заплановано на завтра о {value} за київським часом у {destination}."
+            )
+        except Exception as error:
+            print("SCHEDULE POST SAVE ERROR:", repr(error))
+            await message.reply_text("❌ Не вдалося зберегти розклад публікації.")
+        return
+
+    if not context.user_data.get("waiting_for_publication"):
         return
 
     raw_text = (message.text or message.caption or "").strip()
@@ -3783,53 +3832,142 @@ async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     action = query.data.split(":", 1)[1]
     if action == "cancel":
         context.user_data.pop("post_draft", None)
+        context.user_data.pop("post_target_chat_id", None)
         await query.edit_message_text("Створення публікації скасовано.")
         await query.answer()
         return
 
+    if action in ("chat", "channel"):
+        target_chat_id = CHAT_ID if action == "chat" else CHANNEL_ID
+        context.user_data["post_target_chat_id"] = target_chat_id
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🚀 Опублікувати зараз", callback_data="post_when:now")],
+            [InlineKeyboardButton("🗓 Запланувати на завтра", callback_data="post_when:tomorrow")],
+            [InlineKeyboardButton("❌ Скасувати", callback_data="post_when:cancel")]
+        ])
+        destination = "чат" if action == "chat" else "канал"
+        await query.edit_message_text(
+            f"Куди: {destination}.\nКоли публікувати?",
+            reply_markup=keyboard
+        )
+        await query.answer()
+        return
+
+    await query.answer("Невідома дія.", show_alert=True)
+
+
+async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+
+    if (
+        query.message.chat.type != "private"
+        or user.id != OWNER_ID
+        or user.id not in admin_sessions
+    ):
+        await query.answer("Немає доступу.", show_alert=True)
+        return
+
+    action = query.data.split(":", 1)[1]
+    if action == "cancel":
+        context.user_data.pop("post_draft", None)
+        context.user_data.pop("post_target_chat_id", None)
+        context.user_data.pop("waiting_for_schedule_time", None)
+        await query.edit_message_text("Створення публікації скасовано.")
+        await query.answer()
+        return
+
+    target_chat_id = context.user_data.get("post_target_chat_id")
     draft = context.user_data.get("post_draft")
-    if not draft:
+    if not target_chat_id or not draft:
         await query.answer("Чернетку не знайдено. Почни з /post.", show_alert=True)
         return
 
-    target_chat_id = CHAT_ID if action == "chat" else CHANNEL_ID
-    keyboard_rows = [
-        [
-            InlineKeyboardButton(item["text"], url=item["url"])
-            for item in row
-        ]
-        for row in draft["keyboard"]
-    ]
-    keyboard = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
+    if action == "tomorrow":
+        context.user_data["waiting_for_schedule_time"] = True
+        await query.edit_message_text(
+            "🕒 Напиши час у форматі ГГ:ХХ, наприклад 14:00.\n"
+            "Бот опублікує пост завтра о 14:00 за київським часом."
+        )
+        await query.answer()
+        return
 
     try:
-        if draft["photo_file_id"]:
-            await context.bot.send_photo(
-                chat_id=target_chat_id,
-                photo=draft["photo_file_id"],
-                caption=draft["text"] or None,
-                parse_mode="HTML",
-                reply_markup=keyboard,
-                disable_notification=True
-            )
-        else:
-            await context.bot.send_message(
-                chat_id=target_chat_id,
-                text=draft["text"],
-                parse_mode="HTML",
-                reply_markup=keyboard,
-                disable_notification=True,
-                disable_web_page_preview=True
-            )
-
-        destination = "чаті" if action == "chat" else "каналі"
+        await publish_post_draft(context.bot, target_chat_id, draft)
+        destination = "чаті" if target_chat_id == CHAT_ID else "каналі"
         context.user_data.pop("post_draft", None)
+        context.user_data.pop("post_target_chat_id", None)
         admin_sessions.discard(user.id)
         await query.edit_message_text(f"✅ Публікацію розміщено в {destination}.")
         await query.answer("Опубліковано")
     except Exception as error:
         print("PUBLICATION ERROR:", repr(error))
         await query.answer("Не вдалося опублікувати. Перевір права бота та формат тексту.", show_alert=True)
+
+
+async def publish_post_draft(bot, target_chat_id, draft):
+    keyboard_rows = [
+        [InlineKeyboardButton(item["text"], url=item["url"]) for item in row]
+        for row in draft.get("keyboard", [])
+    ]
+    keyboard = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
+
+    if draft.get("photo_file_id"):
+        await bot.send_photo(
+            chat_id=target_chat_id,
+            photo=draft["photo_file_id"],
+            caption=draft["text"] or None,
+            parse_mode="HTML",
+            reply_markup=keyboard,
+            disable_notification=True
+        )
+    else:
+        await bot.send_message(
+            chat_id=target_chat_id,
+            text=draft["text"],
+            parse_mode="HTML",
+            reply_markup=keyboard,
+            disable_notification=True,
+            disable_web_page_preview=True
+        )
+
+
+async def scheduled_posts_worker(app):
+    """Відновлює заплановані пости після перезапуску та публікує у визначений час."""
+    with sqlite3.connect(MAP_DB) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS scheduled_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target_chat_id INTEGER NOT NULL,
+                scheduled_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+    while True:
+        try:
+            now_kyiv = datetime.utcnow() + KIEV_OFFSET
+            with sqlite3.connect(MAP_DB) as db:
+                rows = db.execute(
+                    "SELECT id, target_chat_id, payload_json FROM scheduled_posts WHERE scheduled_at <= ? ORDER BY scheduled_at LIMIT 10",
+                    (now_kyiv.isoformat(),)
+                ).fetchall()
+
+            for post_id, target_chat_id, payload_json in rows:
+                try:
+                    await publish_post_draft(app.bot, target_chat_id, json.loads(payload_json))
+                    with sqlite3.connect(MAP_DB) as db:
+                        db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
+                    print("SCHEDULED POST PUBLISHED:", post_id, target_chat_id, flush=True)
+                except Exception as error:
+                    print("SCHEDULED POST ERROR:", post_id, repr(error), flush=True)
+                    # Не видаляємо запис: повторимо спробу на наступному циклі.
+        except Exception as error:
+            print("SCHEDULED POSTS WORKER ERROR:", repr(error), flush=True)
+
+        await asyncio.sleep(10)
+
 # ================= ЗАКРИТТЯ ТА ВІДКРИТТЯ ГРУПИ =================
 
 async def chat_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4039,6 +4177,10 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(post_target_callback, pattern=r"^post_target:")
+    )
+
+    app.add_handler(
+        CallbackQueryHandler(post_when_callback, pattern=r"^post_when:")
     )
 
     # Отримання тексту для публікації
