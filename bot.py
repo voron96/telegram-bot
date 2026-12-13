@@ -370,9 +370,40 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         with sqlite3.connect(MAP_DB) as db:
             db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
         print("MAP SEARCH REQUEST:", {"request_id": request_id, "query": search_address}, flush=True)
-        await map_search_resolve_pending_vacancy(request_id, search_address, chat_id, message_id)
+        # Бот лише передає текст. Координати шукає сервер карти через окремий API.
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.post(
+                f"http://127.0.0.1:{MAP_PORT}/api/background-map-search",
+                json={"request_id": request_id, "query": search_address,
+                      "chat_id": chat_id, "message_id": message_id}
+            ) as response:
+                result = await response.json()
+                if response.status != 200 or not result.get("success"):
+                    print("BACKGROUND MAP SEARCH REQUEST FAILED:", {
+                        "request_id": request_id, "status": response.status,
+                        "error": result.get("error")
+                    }, flush=True)
     except Exception as error:
         print("LOCATION EXTRACTION ERROR:", request_id, repr(error), flush=True)
+
+async def background_map_search(request):
+    """Сервер карти приймає запит і виконує фоновий пошук для автозбереження."""
+    try:
+        payload = await request.json()
+        request_id = str(payload.get("request_id") or "").strip()
+        query = str(payload.get("query") or "").strip()
+        if not request_id or not query:
+            return web.json_response(
+                {"success": False, "error": "request_id і query обов'язкові"},
+                status=400
+            )
+        create_background_task(map_search_resolve_pending_vacancy(
+            request_id, query, payload.get("chat_id"), payload.get("message_id")
+        ))
+        return web.json_response({"success": True, "accepted": True})
+    except Exception as error:
+        print("BACKGROUND MAP SEARCH API ERROR:", repr(error), flush=True)
+        return web.json_response({"success": False, "error": "Помилка запуску пошуку"}, status=500)
 
 async def map_search_resolve_pending_vacancy(request_id, search_address, chat_id=None, message_id=None):
     """Фоновий пошуковий механізм карти: отримує текст і повертає координати для автозбереження."""
@@ -3588,6 +3619,17 @@ async def start_map_server():
     app = web.Application(
         middlewares=[map_cors_middleware],
         client_max_size=40 * 1024 * 1024
+    )
+
+    # Фоновий пошук запускає сервер карти; Telegram-обробник лише передає текст.
+    app.router.add_post(
+        "/api/background-map-search",
+        background_map_search
+    )
+    app.router.add_route(
+        "OPTIONS",
+        "/api/background-map-search",
+        map_options
     )
 
     # Пошук Geoapify через сервер: API-ключ не передається у браузер.
