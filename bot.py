@@ -446,7 +446,8 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                         data = await response.json()
                         result = data.get("result") or {}
                         if data.get("found") and (
-                            not requested_house or result.get("exact") is True
+                            result.get("matchType") == "exact"
+                            and (not requested_house or result.get("exact") is True)
                         ):
                             latitude, longitude = float(result["lat"]), float(result["lon"])
                             label = str(result.get("label") or search_address)
@@ -1856,7 +1857,7 @@ async def map_kyiv_dictionary_search(request):
                 "housenumber": house_query, "label": label,
                 "source": "kyiv_dictionary",
                 "resultType": "dictionary_address" if house_query else "dictionary_street",
-                "exact": exact, "message": message
+                "exact": exact, "matchType": match_type, "message": message
             }
         })
     except Exception as error:
