@@ -432,7 +432,10 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         label = search_address
 
         # Київський довідник дозволено використовувати лише для адрес Києва.
-        if not requested_locality or requested_locality_norm in {"київ", "киев", "kyiv", "kiev"}:
+        if is_street_search and (
+            not requested_locality or
+            requested_locality_norm in {"київ", "киев", "kyiv", "kiev"}
+        ):
             try:
                 dictionary_street = street_query
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
