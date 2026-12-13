@@ -2915,7 +2915,7 @@ async def find_location_in_announcement(text):
             ),
             # Окрема коротка назва вулиці перед номером.
             re.compile(
-                r"(?<!\\w)(" + word + r")"
+                r"(?<!\w)(" + word + r")"
                 r"\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             ),
@@ -3165,13 +3165,13 @@ async def find_location_in_announcement(text):
 
         # 7. ТРЦ / ТЦ — окремий тип об'єкта.
         mall_re = re.compile(
-            r"(?<!\\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\\s+центр|"
-            r"торгов(?:ий|ельний)\\s+комплекс)\\s*[«\\\"']?"
+            r"(?<!\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|"
+            r"торгов(?:ий|ельний)\s+комплекс)\s*[«\"']?"
             r"(" + word + r"(?:\s+" + word + r"){0,3})",
             re.IGNORECASE
         )
         mall_suffix_re = re.compile(
-            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+(?:ТРЦ|ТЦ)(?!\w),
+            r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,3})\s+(?:ТРЦ|ТЦ)(?!\w)",
             re.IGNORECASE
         )
 
