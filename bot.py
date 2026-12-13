@@ -299,6 +299,35 @@ async def cleanup_expired_map_requests(app):
         await asyncio.sleep(30)
 
 
+# ================= ВІДМОВА ВІД ПОШУКУ РОБОТИ =================
+
+def is_job_seeker_message(text):
+    """True для повідомлень, де автор шукає роботу/підробіток, а не працівників."""
+    import unicodedata
+
+    value = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    value = value.replace("ё", "е")
+    value = re.sub(r"[’'`]", "", value)
+    value = re.sub(r"[^a-zа-яіїєґ0-9\s-]", " ", value)
+    value = re.sub(r"\s+", " ", value).strip()
+
+    seeking_work = re.compile(
+        r"\b(?:я\s+)?(?:шукаю|шукаємо|шукаем|ищу|ищем)\s+"
+        r"(?:(?:собі|себе)\s+)?"
+        r"(?:(?:на\s+)?(?:сьогодні|сегодня|завтра|вечір|вечером|"
+        r"вечора|день|дня|ранок|утро|вихідні|выходные)\s+){0,3}"
+        r"(?:робот\w*|підроб\w*|подработ\w*|заробіт\w*|заработ\w*)\b",
+        re.IGNORECASE
+    )
+    needs_work = re.compile(
+        r"\b(?:потрібна|потрібен|потрібно|нужна|нужен|нужно)\s+"
+        r"(?:(?:мені|мне)\s+)?"
+        r"(?:робот\w*|підроб\w*|подработ\w*)\b",
+        re.IGNORECASE
+    )
+    return bool(seeking_work.search(value) or needs_work.search(value))
+
+
 # ================= АВТОМАТИЧНИЙ ПОШУК ВАКАНСІЇ =================
 
 async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None):
@@ -308,6 +337,9 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             db.row_factory = sqlite3.Row
             row = db.execute("SELECT text, message_timestamp FROM pending_map_requests WHERE request_id = ?", (request_id,)).fetchone()
         if not row:
+            return
+        if is_job_seeker_message(row["text"]):
+            print("AUTO LOCATION SKIPPED: автор шукає роботу", request_id, flush=True)
             return
         queries = await find_location_in_announcement(row["text"])
         search_address = queries[0] if queries else ""
@@ -428,6 +460,13 @@ async def add_pin_button(update, context):
     message_text = (
         msg.text or msg.caption or "[Повідомлення без тексту]"
     )
+
+    if is_job_seeker_message(message_text):
+        print("MAP BUTTON SKIPPED: автор шукає роботу", {
+            "message_id": msg.message_id,
+            "text": repr(message_text)
+        }, flush=True)
+        return
 
     print("ADD PIN SOURCE:", {
         "message_id": msg.message_id,
@@ -1021,6 +1060,12 @@ async def check_map_request_access(request):
                 status=404
             )
 
+        if is_job_seeker_message(row["text"]):
+            return web.json_response(
+                {"error": "Це повідомлення не є оголошенням про вакансію"},
+                status=410
+            )
+
         if datetime.fromisoformat(row["expires_at"]) < datetime.utcnow():
             return web.json_response(
                 {"error": "Час дії запиту минув"},
@@ -1131,6 +1176,12 @@ async def save_map_marker(request):
                 return web.json_response(
                     {"error": "Запит не знайдено"},
                     status=404
+                )
+
+            if is_job_seeker_message(row["text"]):
+                return web.json_response(
+                    {"error": "Для повідомлення про пошук роботи мітка не створюється"},
+                    status=410
                 )
 
             if row["user_id"] != int(user["id"]):
@@ -2966,6 +3017,23 @@ async def auto_save_pending_vacancy_markers(app):
             for row in rows:
                 marker_id = None
                 try:
+                    if is_job_seeker_message(row["text"]):
+                        with sqlite3.connect(MAP_DB) as db:
+                            db.execute(
+                                "DELETE FROM pending_map_requests WHERE request_id = ?",
+                                (row["request_id"],)
+                            )
+                        if row["button_message_id"]:
+                            try:
+                                await app.bot.delete_message(
+                                    chat_id=row["chat_id"],
+                                    message_id=row["button_message_id"]
+                                )
+                            except Exception:
+                                pass
+                        print("AUTO MAP SAVE SKIPPED: автор шукає роботу", row["request_id"], flush=True)
+                        continue
+
                     with sqlite3.connect(MAP_DB, timeout=10) as db:
                         db.execute("BEGIN IMMEDIATE")
                         exists = db.execute("SELECT 1 FROM pending_map_requests WHERE request_id = ?", (row["request_id"],)).fetchone()
