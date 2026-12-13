@@ -324,9 +324,11 @@ def is_job_seeker_message(text):
         r"\b(?:" + time_words + r"\s+){0,3}"
         r"(?:(?:я|ми|мы)\s+)?"
         r"(?:(?:та\s+мій\s+друг|і\s+мій\s+друг|с\s+другом|с\s+товарищем)\s+)?"
-        r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\b"
-        r"(?:\s+\w+){0,4}\s+"
-        + work_nouns + r"\b",
+        r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\s+"
+        r"(?:(?:собі|себе)\s+)?"
+        r"(?:" + time_words + r"\s+){0,3}"
+        + work_nouns + r"\b"
+        r"(?:\s+" + time_words + r"){0,3}",
         re.IGNORECASE
     )
     needs_work = re.compile(
@@ -2585,7 +2587,7 @@ async def find_location_in_announcement(text):
     # "село" або "смт", навіть якщо його ще немає в локальному списку.
     explicit_locality_match = re.search(
         r"(?<!\w)(?:м\.?|місто|село|смт|г\.?|город)\s+"
-        r"(.+?)(?=\s+(?:" + street_prefix + r")\b|[,;()\n]|$)",
+        r"(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|[.,]|$)|[,;()\n]|$)",
         original,
         re.IGNORECASE
     )
@@ -3060,10 +3062,11 @@ async def find_location_in_announcement(text):
             "poi": 3,
             "locality": 4
         }
-        available_fallback = [
-            item for item in fallback_candidates
-            if not (explicit_street_context and item["kind"] == "locality")
-        ]
+        available_fallback = (
+            [item for item in fallback_candidates if item["kind"] == "street"]
+            if explicit_street_context
+            else fallback_candidates
+        )
         candidates = sorted(
             available_fallback,
             key=lambda item: priority.get(item["kind"], 9)
