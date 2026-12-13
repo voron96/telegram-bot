@@ -2845,6 +2845,21 @@ async def find_location_in_announcement(text):
                     "_position": match.start()
                 })
 
+        # Якщо в рядку є вулиця разом із номером будинку,
+        # але парсер не зміг надійно виділити адресу, не знижуємо
+        # точність до середини вулиці або центру населеного пункту.
+        explicit_street_house = any(
+            re.search(
+                r"(?<!\\w)" + street_prefix
+                + r"(?=\\s|(?<=\\.))\\s*"
+                + word + r"(?:\\s+" + word + r"){0,3}?"
+                + r"\\s*,?\\s+" + number + r"(?![\\w:])",
+                source_line,
+                re.IGNORECASE
+            )
+            for source_line in lines
+        )
+
         # Зберігаємо адреси в порядку появи в оголошенні.
         line_addresses.sort(key=lambda item: item["_position"])
 
@@ -3047,6 +3062,12 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
+    # Якщо номер будинку після явної назви вулиці є,
+    # але точну адресу не розібрано — не створюємо мітку.
+    if explicit_street_house and not address_candidates:
+        print("AUTO LOCATION: вулиця з номером є, але адресу не вдалося точно розібрати")
+        return []
+
     # Якщо знайдено адресу з номером будинку,
     # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
     if address_candidates:
