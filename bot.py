@@ -3609,142 +3609,228 @@ admin_password_wait = set()
 
 
 async def rozmistyty(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
     if (
         update.effective_chat.type != "private"
-        or not update.effective_user
-        or update.effective_user.id != OWNER_ID
+        or not user
+        or user.id != OWNER_ID
+        or user.id not in admin_sessions
     ):
         return
 
-    if update.effective_user.id not in admin_sessions:
-        return
-
     context.user_data["waiting_for_publication"] = True
+    context.user_data.pop("post_draft", None)
 
     await update.effective_message.reply_text(
-        "📝 Надішли текст публікації.\n\n"
-        "Для кнопки карти напиши окремим рядком:\n"
-        "/кнопка/\n\n"
-        "Для клікабельного посилання напиши:\n"
-        "Назва посилання /посилання https://адреса/\n\n"
-        "Скасувати можна командою /cancel."
+        "📝 КОНСТРУКТОР ПОСТІВ\n\n"
+        "Надішли текст або фотографію з підписом. Команди можна вставляти прямо в текст.\n\n"
+        "1) КНОПКА КАРТИ:\n"
+        r"\button map" "\n\n"
+        "2) ПРИХОВАНЕ ПОСИЛАННЯ:\n"
+        r"\link Дотримуйтеся правил та бережіть себе. Дякуємо за ваш внесок у розвиток PartTimeJobHub (https://t.me/kiev_part_time_job)"
+        "\nУсе речення перед адресою стане клікабельним. URL у пості не буде видно.\n\n"
+        "3) КНОПКА КОРИСТУВАЧА:\n"
+        r"\button user 5273581390"
+        "\nПідпис кнопки бот спробує отримати з Telegram-профілю.\n\n"
+        "ПРИКЛАД ГОТОВОГО ПОСТА:\n"
+        "Вітаємо у PartTimeJobHub!\n\n"
+        "Тут ви знайдете актуальні вакансії та підробітки у Києві.\n\n"
+        r"\button map" "\n"
+        r"\button user 5273581390" "\n"
+        r"\link Дотримуйтеся правил та бережіть себе. Дякуємо за ваш внесок у розвиток PartTimeJobHub (https://t.me/kiev_part_time_job)"
+        "\n\n"
+        "Можна надіслати просто текст або фото з таким самим текстом у підписі.\n"
+        "Після отримання покажу вибір: опублікувати в чаті або в каналі.\n\n"
+        "Скасувати: /cancel"
     )
+
 
 async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if (
         update.effective_chat.type != "private"
         or not update.effective_user
         or update.effective_user.id != OWNER_ID
+        or update.effective_user.id not in admin_sessions
     ):
-        return
-
-    if update.effective_user.id not in admin_sessions:
         return
 
     context.user_data["waiting_for_publication"] = False
-    admin_sessions.discard(update.effective_user.id)
+    context.user_data.pop("post_draft", None)
+    await update.effective_message.reply_text("Створення публікації скасовано.")
 
-    await update.effective_message.reply_text(
-        "Створення публікації скасовано."
-    )
 
 async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if (
-        update.effective_message
-        and context.user_data.get("skip_publication_message_id")
-        == update.effective_message.message_id
-    ):
-        context.user_data.pop("skip_publication_message_id", None)
-        return
+    message = update.effective_message
+    user = update.effective_user
 
     if (
-        update.effective_chat.type != "private"
-        or not update.effective_user
-        or update.effective_user.id != OWNER_ID
-        or update.effective_user.id not in admin_sessions
+        not message
+        or update.effective_chat.type != "private"
+        or not user
+        or user.id != OWNER_ID
+        or user.id not in admin_sessions
         or not context.user_data.get("waiting_for_publication")
     ):
         return
 
-    raw_text = update.effective_message.text.strip()
+    raw_text = (message.text or message.caption or "").strip()
+    photo_file_id = message.photo[-1].file_id if message.photo else None
 
-    if not raw_text:
+    if not raw_text and not photo_file_id:
+        await message.reply_text("Надішли текст або фотографію з підписом.")
         return
 
-    if len(raw_text) > 4096:
-        await update.effective_message.reply_text(
-            "❌ Текст задовгий. Максимум — 4096 символів."
+    if len(raw_text) > (1024 if photo_file_id else 4096):
+        await message.reply_text(
+            "❌ Текст задовгий. Максимум: 1024 символи для підпису фото або 4096 для текстового поста."
         )
         return
 
-    lines = raw_text.splitlines()
-    result_lines = []
     buttons = []
+    result_text = raw_text
 
-    for line in lines:
-        if line.strip() == "/кнопка/":
-            buttons.append(
-                InlineKeyboardButton(
-                    "🗺 КАРТА",
-                    url="https://t.me/PartTimeJobHub_bot_bot?startapp"
-                )
-            )
-            continue
+    # Команди кнопок видаляються з тексту та перетворюються на inline-кнопки.
+    map_pattern = re.compile(r"(?im)^\s*\\button\s+map\s*$")
+    if map_pattern.search(result_text):
+        buttons.append(InlineKeyboardButton(
+            "🗺 Відкрити карту",
+            url="https://t.me/PartTimeJobHub_bot_bot?startapp"
+        ))
+        result_text = map_pattern.sub("", result_text)
 
-        match = re.match(
-            r"^(.*?)\s*/посилання\s+(https?://\S+?)/\s*$",
-            line.strip(),
-            re.IGNORECASE
+    user_pattern = re.compile(r"(?im)^\s*\\button\s+user\s+(\d+)\s*$")
+    user_ids = [int(value) for value in user_pattern.findall(result_text)]
+    result_text = user_pattern.sub("", result_text)
+
+    for target_user_id in user_ids:
+        try:
+            target_user = await context.bot.get_chat(target_user_id)
+            display_name = " ".join(
+                part for part in [target_user.first_name, target_user.last_name] if part
+            ).strip() or (f"@{target_user.username}" if target_user.username else "Користувач")
+        except Exception as error:
+            print("POST USER BUTTON LOOKUP ERROR:", target_user_id, repr(error))
+            display_name = "Користувач"
+
+        buttons.append(InlineKeyboardButton(
+            display_name[:64],
+            url=f"tg://user?id={target_user_id}"
+        ))
+
+    # Формат: \link Текст речення (https://адреса)
+    link_pattern = re.compile(
+        r"\\link\s+(.+?)\s+\((https?://[^)\s]+)\)",
+        re.IGNORECASE | re.DOTALL
+    )
+
+    def replace_hidden_link(match):
+        link_text = match.group(1).strip()
+        link_url = match.group(2).strip()
+        return (
+            f'<a href="{html.escape(link_url, quote=True)}">'
+            f'{html.escape(link_text)}</a>'
         )
 
-        if match:
-            link_text = match.group(1).strip()
-            link_url = match.group(2).strip()
+    # Спершу екрануємо звичайний текст, потім вставляємо безпечні HTML-посилання.
+    pieces = []
+    cursor = 0
+    for match in link_pattern.finditer(result_text):
+        pieces.append(html.escape(result_text[cursor:match.start()]))
+        pieces.append(replace_hidden_link(match))
+        cursor = match.end()
+    pieces.append(html.escape(result_text[cursor:]))
+    final_text = "".join(pieces).strip()
+    final_text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", final_text)
 
-            if link_text and link_url:
-                result_lines.append(
-                    f'<a href="{html.escape(link_url, quote=True)}">'
-                    f'{html.escape(link_text)}</a>'
-                )
-                continue
-
-        result_lines.append(html.escape(line))
-
-    final_text = "\n".join(result_lines).strip()
-
-    if not final_text:
-        await update.effective_message.reply_text(
-            "❌ Додай текст публікації."
-        )
+    if not re.sub(r"<[^>]+>", "", final_text).strip() and not photo_file_id:
+        await message.reply_text("❌ Додай текст публікації.")
         return
 
-    keyboard = InlineKeyboardMarkup([buttons]) if buttons else None
+    keyboard = InlineKeyboardMarkup([[button] for button in buttons]) if buttons else None
+    context.user_data["post_draft"] = {
+        "text": final_text,
+        "photo_file_id": photo_file_id,
+        "keyboard": [[{"text": b.text, "url": b.url}] for b in buttons],
+    }
+
+    choose_keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("👥 Опублікувати в чаті", callback_data="post_target:chat"),
+            InlineKeyboardButton("📢 Опублікувати в каналі", callback_data="post_target:channel"),
+        ],
+        [InlineKeyboardButton("❌ Скасувати", callback_data="post_target:cancel")]
+    ])
+
+    context.user_data["waiting_for_publication"] = False
+    await message.reply_text(
+        "👀 Чернетку підготовлено. Перевір текст і вибери місце публікації:",
+        reply_markup=choose_keyboard
+    )
+
+
+async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+
+    if (
+        query.message.chat.type != "private"
+        or user.id != OWNER_ID
+        or user.id not in admin_sessions
+    ):
+        await query.answer("Немає доступу.", show_alert=True)
+        return
+
+    action = query.data.split(":", 1)[1]
+    if action == "cancel":
+        context.user_data.pop("post_draft", None)
+        await query.edit_message_text("Створення публікації скасовано.")
+        await query.answer()
+        return
+
+    draft = context.user_data.get("post_draft")
+    if not draft:
+        await query.answer("Чернетку не знайдено. Почни з /post.", show_alert=True)
+        return
+
+    target_chat_id = CHAT_ID if action == "chat" else CHANNEL_ID
+    keyboard_rows = [
+        [
+            InlineKeyboardButton(item["text"], url=item["url"])
+            for item in row
+        ]
+        for row in draft["keyboard"]
+    ]
+    keyboard = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
 
     try:
-        await context.bot.send_message(
-            chat_id=CHAT_ID,
-            text=final_text,
-            parse_mode="HTML",
-            reply_markup=keyboard,
-            disable_notification=True,
-            disable_web_page_preview=True
-        )
+        if draft["photo_file_id"]:
+            await context.bot.send_photo(
+                chat_id=target_chat_id,
+                photo=draft["photo_file_id"],
+                caption=draft["text"] or None,
+                parse_mode="HTML",
+                reply_markup=keyboard,
+                disable_notification=True
+            )
+        else:
+            await context.bot.send_message(
+                chat_id=target_chat_id,
+                text=draft["text"],
+                parse_mode="HTML",
+                reply_markup=keyboard,
+                disable_notification=True,
+                disable_web_page_preview=True
+            )
 
-        context.user_data["waiting_for_publication"] = False
-        admin_sessions.discard(update.effective_user.id)
-
-        await update.effective_message.reply_text(
-            "✅ Публікацію розміщено в групі."
-        )
-
+        destination = "чаті" if action == "chat" else "каналі"
+        context.user_data.pop("post_draft", None)
+        admin_sessions.discard(user.id)
+        await query.edit_message_text(f"✅ Публікацію розміщено в {destination}.")
+        await query.answer("Опубліковано")
     except Exception as error:
         print("PUBLICATION ERROR:", repr(error))
-
-        await update.effective_message.reply_text(
-            "❌ Не вдалося опублікувати. Перевір текст і посилання."
-        )
-
-    # ================= ЗАКРИТТЯ ТА ВІДКРИТТЯ ГРУПИ =================
+        await query.answer("Не вдалося опублікувати. Перевір права бота та формат тексту.", show_alert=True)
+# ================= ЗАКРИТТЯ ТА ВІДКРИТТЯ ГРУПИ =================
 
 async def chat_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -3951,10 +4037,14 @@ def main():
         CommandHandler("cancel", cancel_publication)
     )
 
+    app.add_handler(
+        CallbackQueryHandler(post_target_callback, pattern=r"^post_target:")
+    )
+
     # Отримання тексту для публікації
     app.add_handler(
         MessageHandler(
-            filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND,
+            filters.ChatType.PRIVATE & (filters.TEXT | filters.PHOTO) & ~filters.COMMAND,
             receive_publication
         ),
         group=-2
