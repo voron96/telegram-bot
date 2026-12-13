@@ -434,7 +434,10 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                 # Geoapify може повернути іншу станцію з непорожньою відповіддю.
                 selected = map_find_metro_station(results, place_name)
                 if not selected:
-                    text_results = await map_geoapify(session, original)
+                    # Резервний текстовий запит повторює запит ручної карти.
+                    text_results = await map_geoapify(
+                        session, "станція метро " + place_name + ", Київ"
+                    )
                     results.extend(text_results)
                     selected = map_find_metro_station(results, place_name)
 
