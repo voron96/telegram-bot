@@ -670,33 +670,6 @@ async def admin_delete_marker(request):
     try:
         data = await request.json()
 
-        user = verify_webapp_data(data.get("initData", ""))
-
-        if not user:
-            return web.json_response(
-                {"error": "Не вдалося перевірити Telegram"},
-                status=403
-            )
-
-        if not map_bot:
-            return web.json_response(
-                {"error": "Бот ще не готовий перевірити права групи"},
-                status=503
-            )
-        try:
-            member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
-        except Exception as error:
-            print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
-            return web.json_response(
-                {"error": "Не вдалося перевірити статус у групі"},
-                status=503
-            )
-        if member.status not in ("creator", "administrator"):
-            return web.json_response(
-                {"error": "Доступ лише для адміністраторів групи"},
-                status=403
-            )
-
         user, error, status = await verify_map_admin_session(data)
         if error:
             return web.json_response({"error": error}, status=status)
@@ -757,33 +730,6 @@ async def admin_delete_marker(request):
 async def admin_move_marker(request):
     try:
         data = await request.json()
-        user = verify_webapp_data(data.get("initData", ""))
-
-        if not user:
-            return web.json_response(
-                {"error": "Не вдалося перевірити Telegram"},
-                status=403
-            )
-
-        if not map_bot:
-            return web.json_response(
-                {"error": "Бот ще не готовий перевірити права групи"},
-                status=503
-            )
-        try:
-            member = await map_bot.get_chat_member(CHAT_ID, int(user["id"]))
-        except Exception as error:
-            print("ADMIN GROUP MEMBER CHECK ERROR:", repr(error), flush=True)
-            return web.json_response(
-                {"error": "Не вдалося перевірити статус у групі"},
-                status=503
-            )
-        if member.status not in ("creator", "administrator"):
-            return web.json_response(
-                {"error": "Доступ лише для адміністраторів групи"},
-                status=403
-            )
-
         user, error, status = await verify_map_admin_session(data)
         if error:
             return web.json_response({"error": error}, status=status)
