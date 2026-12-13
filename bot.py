@@ -2760,10 +2760,30 @@ async def find_location_in_announcement(text):
                 re.IGNORECASE
             )
             if station_match:
-                add(
-                    fallback_candidates, "metro",
-                    station_match.group(0), query=station_match.group(0)
-                )
+                # Відмінкова форма після прийменника часто означає район/вулицю,
+                # а не станцію метро: «на Хрещатику», «біля Васильківської».
+                # Явне «метро ...» вище має пріоритет і не блокується.
+                before_station = prepared[:station_match.start()]
+                clause_prefix = re.split(r"[,;.!?()]", before_station)[-1]
+                has_explicit_metro_context = bool(re.search(
+                    r"(?:метро|станц(?:ія|ії)\\s+метро|ст\\.?\\s*м\\.?)\\s*$",
+                    clause_prefix,
+                    re.IGNORECASE
+                ))
+                has_area_preposition = bool(re.search(
+                    r"(?:^|\\s)(?:на|у|в|біля|поруч|поблизу)\\s*$",
+                    clause_prefix,
+                    re.IGNORECASE
+                ))
+                inflected_station_form = bool(re.search(
+                    r"(?:у|і|ою|ої|ій|ому|ім)$",
+                    norm(station_match.group(0))
+                ))
+                if not (has_area_preposition and inflected_station_form and not has_explicit_metro_context):
+                    add(
+                        fallback_candidates, "metro",
+                        station_match.group(0), query=station_match.group(0)
+                    )
 
         # Російський варіант написання станції «Дорогожичі».
         # Нормалізуємо лише цю відому назву, не змінюючи інші слова оголошення.
