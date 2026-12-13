@@ -299,6 +299,49 @@ async def cleanup_expired_map_requests(app):
         await asyncio.sleep(30)
 
 
+# ================= ВІДМОВА ВІД ПОШУКУ РОБОТИ =================
+
+def is_job_seeker_message(text):
+    """True для повідомлень, де автор шукає роботу/підробіток, а не працівників."""
+    import unicodedata
+
+    value = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    value = value.replace("ё", "е")
+    value = re.sub(r"[’'`]", "", value)
+    value = re.sub(r"[^a-zа-яіїєґ0-9\s-]", " ", value)
+    value = re.sub(r"\s+", " ", value).strip()
+
+    time_words = (
+        r"(?:на\s+)?(?:сьогодні|сегодня|завтра|вечір|вечером|"
+        r"вечора|день|дня|ранок|утро|вихідні|выходные)"
+    )
+    work_nouns = (
+        r"(?:робот(?:у|а|и|і)|підробіт(?:ок|ку|ки)|"
+        r"работ(?:у|а|ы|е)|подработ(?:ку|ка|ки)|"
+        r"заробіт(?:ок|ку|ки)|заработ(?:ок|ка|ки))"
+    )
+    seeking_work = re.compile(
+        r"\b(?:" + time_words + r"\s+){0,3}"
+        r"(?:(?:я|ми|мы)\s+)?"
+        r"(?:(?:та\s+мій\s+друг|і\s+мій\s+друг|и\s+мой\s+друг|с\s+другом|с\s+товарищем)\s+)?"
+        r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\s+"
+        r"(?:(?:собі|себе)\s+)?"
+        r"(?:(?:будь-яку|будь\s+яку|любую|постійну|постоянную|"
+        r"тимчасову|временную|додаткову|дополнительную)\s+)?"
+        r"(?:" + time_words + r"\s+){0,3}"
+        + work_nouns + r"\b"
+        r"(?:\s+" + time_words + r"){0,3}",
+        re.IGNORECASE
+    )
+    needs_work = re.compile(
+        r"\b(?:потрібна|потрібен|потрібно|нужна|нужен|нужно)\s+"
+        r"(?:(?:мені|мне)\s+)?"
+        r"(?:робот\w*|підроб\w*|подработ\w*)\b",
+        re.IGNORECASE
+    )
+    return bool(seeking_work.search(value) or needs_work.search(value))
+
+
 # ================= АВТОМАТИЧНИЙ ПОШУК ВАКАНСІЇ =================
 
 async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None):
@@ -308,6 +351,9 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
             db.row_factory = sqlite3.Row
             row = db.execute("SELECT text, message_timestamp FROM pending_map_requests WHERE request_id = ?", (request_id,)).fetchone()
         if not row:
+            return
+        if is_job_seeker_message(row["text"]):
+            print("AUTO LOCATION SKIPPED: автор шукає роботу", request_id, flush=True)
             return
         queries = await find_location_in_announcement(row["text"])
         search_address = queries[0] if queries else ""
@@ -323,46 +369,153 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                 (search_address, request_id)
             )
 
-        house_match = re.search(r"\s(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*,?\s*Київ$", search_address, re.IGNORECASE)
-        street_query = re.sub(r"\s+\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?\s*,?\s*Київ$", "", search_address, flags=re.IGNORECASE).strip()
+        # Розбираємо адресу окремо від населеного пункту.
+        # Для міст області не використовуємо київський словник вулиць.
+        import unicodedata
+
+        def address_norm(value):
+            value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+            value = value.replace("ё", "е")
+            value = re.sub(r"[’'`]", "", value)
+            value = re.sub(r"[^a-zа-яіїєґ0-9]", "", value)
+            return value
+
+        locality_match = re.search(
+            r",\s*([^,]+?)(?:,\s*Київська область)?$",
+            search_address,
+            re.IGNORECASE
+        )
+        requested_locality = locality_match.group(1).strip() if locality_match else ""
+        address_part = search_address[:locality_match.start()].strip() if locality_match else search_address
+
+        house_match = re.search(
+            r"(?:\s+|,\s*)(\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?)\s*$",
+            address_part,
+            re.IGNORECASE
+        )
+        requested_house = house_match.group(1).lower() if house_match else ""
+        street_query = address_part[:house_match.start()].strip() if house_match else address_part
+        street_query = re.sub(
+            r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
+            "",
+            street_query,
+            flags=re.IGNORECASE
+        ).strip()
+
+        # Відомі варіанти написання Вишневого в геокодерах.
+        locality_variants = {
+            "київ": {"київ", "киев", "kyiv", "kiev"},
+            "вишневе": {"вишневе", "вишнево", "vyshneve", "vishneve"},
+            "ірпінь": {"ірпінь", "ирпень", "irpin"},
+            "бровари": {"бровари", "бровары", "brovary"},
+            "бориспіль": {"бориспіль", "борисполь", "boryspil", "borispol"},
+            "вишгород": {"вишгород", "вышгород", "vyshhorod", "vyshgorod"},
+            "буча": {"буча", "bucha"},
+            "боярка": {"боярка", "boyarka"},
+            "васильків": {"васильків", "васильков", "vasylkiv"},
+            "обухів": {"обухів", "обухов", "obukhiv"},
+            "гатне": {"гатне", "гатное", "hatne", "gatne"},
+        }
+        requested_locality_norm = address_norm(requested_locality)
+        expected_locality_names = locality_variants.get(
+            requested_locality_norm,
+            {requested_locality_norm} if requested_locality_norm else set()
+        )
+
+        is_street_search = bool(
+            requested_house or re.match(
+                r"^(?:вулиця|вул\.?|улица|ул\.?)\s*",
+                search_address,
+                re.IGNORECASE
+            )
+        )
+
         latitude = longitude = None
         label = search_address
 
-        # Використовуємо той самий локальний довідник, що й карта.
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
-                async with session.post(
-                    f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
-                    json={"street": street_query, "house": house_match.group(1) if house_match else ""}
-                ) as response:
-                    data = await response.json()
-                    result = data.get("result") or {}
-                    if data.get("found"):
-                        latitude, longitude = float(result["lat"]), float(result["lon"])
-                        label = str(result.get("label") or search_address)
-        except Exception as error:
-            print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
+        # Київський довідник дозволено використовувати лише для адрес Києва.
+        if is_street_search and (
+            not requested_locality or
+            requested_locality_norm in {"київ", "киев", "kyiv", "kiev"}
+        ):
+            try:
+                dictionary_street = street_query
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+                    async with session.post(
+                        f"http://127.0.0.1:{MAP_PORT}/api/kyiv-dictionary-search",
+                        json={"street": dictionary_street, "house": requested_house}
+                    ) as response:
+                        data = await response.json()
+                        result = data.get("result") or {}
+                        if data.get("found") and (
+                            result.get("matchType") == "exact"
+                            and (not requested_house or result.get("exact") is True)
+                        ):
+                            latitude, longitude = float(result["lat"]), float(result["lon"])
+                            label = str(result.get("label") or search_address)
+                        elif data.get("found"):
+                            print(
+                                "AUTO LOCATION DICTIONARY: будинок не точний, шукаємо точний результат у Geoapify",
+                                search_address, flush=True
+                            )
+            except Exception as error:
+                print("AUTO LOCATION DICTIONARY ERROR:", repr(error), flush=True)
 
-        # Резервний пошук через Geoapify, ключ залишається на сервері.
+        # Geoapify — резервний провайдер. Приймаємо лише результат,
+        # де збігаються вулиця, номер будинку (якщо він є) та населений пункт.
         if latitude is None or longitude is None:
             api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
             if api_key:
-                params = {"text": search_address, "format": "json", "lang": "uk",
-                          "filter": "countrycode:ua", "bias": "proximity:30.5234,50.4501",
-                          "limit": "20", "apiKey": api_key}
+                params = {
+                    "text": search_address,
+                    "format": "json",
+                    "lang": "uk",
+                    "filter": "countrycode:ua",
+                    "bias": "proximity:30.5234,50.4501",
+                    "limit": "20",
+                    "apiKey": api_key
+                }
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
                     async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
                         if response.status == 200:
                             data = await response.json()
                             for item in data.get("results") or []:
-                                lat, lon = float(item.get("lat") or 0), float(item.get("lon") or 0)
+                                lat = float(item.get("lat") or 0)
+                                lon = float(item.get("lon") or 0)
                                 if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
                                     continue
-                                if house_match:
-                                    if str(item.get("housenumber") or "").lower() != house_match.group(1).lower():
+
+                                provider_street = str(item.get("street") or "")
+                                if is_street_search and (
+                                    not provider_street or
+                                    address_norm(street_query) not in address_norm(provider_street)
+                                ):
+                                    continue
+
+                                if requested_house:
+                                    provider_house = str(item.get("housenumber") or "").lower()
+                                    if provider_house != requested_house:
                                         continue
-                                    if street_query.lower() not in str(item.get("street") or "").lower():
+
+                                if expected_locality_names:
+                                    locality_fields = [
+                                        item.get("city"), item.get("suburb"),
+                                        item.get("district"), item.get("county"),
+                                        item.get("municipality")
+                                    ]
+                                    provider_localities = {
+                                        address_norm(value) for value in locality_fields if value
+                                    }
+                                    formatted = address_norm(item.get("formatted") or "")
+                                    locality_matches = bool(
+                                        expected_locality_names & provider_localities
+                                    ) or any(
+                                        name and name in formatted
+                                        for name in expected_locality_names
+                                    )
+                                    if not locality_matches:
                                         continue
+
                                 latitude, longitude = lat, lon
                                 label = str(item.get("formatted") or search_address)
                                 break
@@ -428,6 +581,13 @@ async def add_pin_button(update, context):
     message_text = (
         msg.text or msg.caption or "[Повідомлення без тексту]"
     )
+
+    if is_job_seeker_message(message_text):
+        print("MAP BUTTON SKIPPED: автор шукає роботу", {
+            "message_id": msg.message_id,
+            "text": repr(message_text)
+        }, flush=True)
+        return
 
     print("ADD PIN SOURCE:", {
         "message_id": msg.message_id,
@@ -1021,6 +1181,12 @@ async def check_map_request_access(request):
                 status=404
             )
 
+        if is_job_seeker_message(row["text"]):
+            return web.json_response(
+                {"error": "Це повідомлення не є оголошенням про вакансію"},
+                status=410
+            )
+
         if datetime.fromisoformat(row["expires_at"]) < datetime.utcnow():
             return web.json_response(
                 {"error": "Час дії запиту минув"},
@@ -1131,6 +1297,12 @@ async def save_map_marker(request):
                 return web.json_response(
                     {"error": "Запит не знайдено"},
                     status=404
+                )
+
+            if is_job_seeker_message(row["text"]):
+                return web.json_response(
+                    {"error": "Для повідомлення про пошук роботи мітка не створюється"},
+                    status=410
                 )
 
             if row["user_id"] != int(user["id"]):
@@ -1687,7 +1859,7 @@ async def map_kyiv_dictionary_search(request):
                 "housenumber": house_query, "label": label,
                 "source": "kyiv_dictionary",
                 "resultType": "dictionary_address" if house_query else "dictionary_street",
-                "exact": exact, "message": message
+                "exact": exact, "matchType": match_type, "message": message
             }
         })
     except Exception as error:
@@ -2386,6 +2558,81 @@ async def find_location_in_announcement(text):
         "Корчувате"
     ]
 
+    locality_aliases = {
+        "вишнево": "Вишневе", "ирпень": "Ірпінь",
+        "бровары": "Бровари", "борисполь": "Бориспіль",
+        "васильков": "Васильків", "обухов": "Обухів",
+        "коцюбинское": "Коцюбинське", "чабаны": "Чабани",
+        "крюковщина": "Крюківщина",
+        "софиевская борщаговка": "Софіївська Борщагівка",
+        "петропавловская борщаговка": "Петропавлівська Борщагівка",
+        "белогородка": "Білогородка", "вышгород": "Вишгород",
+        "гатное": "Гатне", "хотов": "Хотів",
+        "корчувайте": "Корчувате"
+    }
+
+    # Зберігаємо населений пункт як контекст адреси.
+    # Саме місто не повинно підміняти вулицю, якщо її не знайдено.
+    normalized_original = norm(original)
+    locality_hits = []
+    for locality in known_localities:
+        match = re.search(
+            r"(?<!\w)" + re.escape(norm(locality)) + r"(?!\w)",
+            normalized_original
+        )
+        if match:
+            locality_hits.append((match.start(), -len(norm(locality)), locality))
+    for alias, canonical in locality_aliases.items():
+        match = re.search(
+            r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)",
+            normalized_original
+        )
+        if match:
+            locality_hits.append((match.start(), -len(norm(alias)), canonical))
+    # Додатково зчитуємо довільний населений пункт після "м.", "місто",
+    # "село" або "смт", навіть якщо його ще немає в локальному списку.
+    explicit_locality_match = re.search(
+        r"(?<!\w)(?:місто|село|смт|г\.?|город)\s+"
+        r"(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|(?<=\.)|[.,]|$)|[,;()\n]|$)",
+        original,
+        re.IGNORECASE
+    )
+    if explicit_locality_match:
+        explicit_locality = re.sub(
+            r"\s+", " ", explicit_locality_match.group(1)
+        ).strip(" .,-")
+        if explicit_locality:
+            locality_hits.append((
+                explicit_locality_match.start(),
+                -len(norm(explicit_locality)),
+                explicit_locality
+            ))
+
+    # Скорочення "м." вважаємо містом лише коли після назви
+    # явно йде вулиця; окреме "м. Видубичі" може означати метро.
+    short_city_match = re.search(
+        r"(?<!\w)м\.?\s+(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|(?<=\.)|[.,]|$))",
+        original,
+        re.IGNORECASE
+    )
+    if short_city_match:
+        short_city = re.sub(
+            r"\s+", " ", short_city_match.group(1)
+        ).strip(" .,-")
+        if short_city:
+            locality_hits.append((
+                short_city_match.start(),
+                -len(norm(short_city)),
+                short_city
+            ))
+
+    locality_context = min(locality_hits)[2] if locality_hits else ""
+    explicit_street_context = bool(re.search(
+        r"(?<!\w)" + street_prefix + r"(?=\s|(?<=\.))",
+        original,
+        re.IGNORECASE
+    ))
+
     # Назви вулиць беремо з того самого київського словника,
     # який використовує пошук карти. Це дозволяє розпізнавати
     # короткі/нестандартні назви перед номером будинку.
@@ -2493,6 +2740,9 @@ async def find_location_in_announcement(text):
         "будет", "будут", "потрібно", "нужно", "на завтра"
     }
 
+    # За замовчуванням немає непідтвердженої адреси з явною вулицею та номером.
+    explicit_street_house = False
+
     for line in lines:
         prepared = re.sub(
             r"^\s*(?:адрес(?:а)?|адреса роботи|локація|"
@@ -2518,7 +2768,7 @@ async def find_location_in_announcement(text):
             # Адреса з явним позначенням типу вулиці.
             re.compile(
                 r"(?<!\w)" + street_prefix
-                + r"\s+(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
+                + r"(?=\s|(?<=\.))\s*(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
                 + r"навпроти\b|з\b|із\b|для\b)("
                 + word + r"(?:\s+" + word + r"){0,3}?)"
                 r"\s*,?\s+(" + number + r")(?![\w:])",
@@ -2544,6 +2794,15 @@ async def find_location_in_announcement(text):
             re.compile(
                 r"(?<!\w)(" + word + r")"
                 r"\s+(" + number + r")(?![\w:])",
+                re.IGNORECASE
+            ),
+            # Тип вулиці може стояти після назви: "Столичне шосе, 103".
+            re.compile(
+                r"(?<!\w)(" + word + r"(?:\s+" + word + r"){0,2}\s+"
+                r"(?:проспект|просп\.?|бульвар|бул\.?|б-р|"
+                r"провулок|пров\.?|пер\.?|площа|пл\.?|"
+                r"набережна|шосе|узвіз|алея))"
+                r"\s*,?\s+(" + number + r")(?![\w:])",
                 re.IGNORECASE
             )
         ]
@@ -2622,6 +2881,20 @@ async def find_location_in_announcement(text):
                     "_position": match.start()
                 })
 
+        # Якщо в рядку є вулиця разом із номером будинку,
+        # але парсер не зміг надійно виділити адресу, не знижуємо
+        # точність до середини вулиці або центру населеного пункту.
+        explicit_street_house = explicit_street_house or bool(
+            re.search(
+                r"(?<!\w)" + street_prefix
+                + r"(?=\s|(?<=\.))\s*"
+                + word + r"(?:\s+" + word + r"){0,3}?"
+                + r"\s*,?\s+" + number + r"(?![\w:])",
+                prepared,
+                re.IGNORECASE
+            )
+        )
+
         # Зберігаємо адреси в порядку появи в оголошенні.
         line_addresses.sort(key=lambda item: item["_position"])
 
@@ -2635,7 +2908,7 @@ async def find_location_in_announcement(text):
 
         # 2. Вулиця без номера, якщо є явний префікс.
         street_re = re.compile(
-            r"(?<!\w)" + street_prefix + r"\s+("
+            r"(?<!\w)" + street_prefix + r"(?=\s|(?<=\.))\s*("
             + word + r"(?:\s+" + word + r"){0,2})",
             re.IGNORECASE
         )
@@ -2794,9 +3067,6 @@ async def find_location_in_announcement(text):
 
         # 9. Відомі населені пункти та поширене написання
         # «Корчувайте» замість назви місцевості «Корчувате».
-        locality_aliases = {
-            "корчувайте": "Корчувате"
-        }
         for alias, locality in locality_aliases.items():
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
@@ -2827,6 +3097,12 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", candidate_name)
 
         
+    # Якщо номер будинку після явної назви вулиці є,
+    # але точну адресу не розібрано — не створюємо мітку.
+    if explicit_street_house and not address_candidates:
+        print("AUTO LOCATION: вулиця з номером є, але адресу не вдалося точно розібрати")
+        return []
+
     # Якщо знайдено адресу з номером будинку,
     # шукаємо тільки її. Метро та орієнтири не підміняють адресу.
     if address_candidates:
@@ -2842,8 +3118,13 @@ async def find_location_in_announcement(text):
             "poi": 3,
             "locality": 4
         }
+        available_fallback = (
+            [item for item in fallback_candidates if item["kind"] == "street"]
+            if explicit_street_context
+            else fallback_candidates
+        )
         candidates = sorted(
-            fallback_candidates,
+            available_fallback,
             key=lambda item: priority.get(item["kind"], 9)
         )[:1]
 
@@ -2858,16 +3139,25 @@ async def find_location_in_announcement(text):
         place = candidate["name"]
         house = candidate.get("house")
 
+        locality_is_kyiv = norm(locality_context) in {
+            "київ", "киев", "kyiv", "kiev"
+        }
+        location_suffix = (
+            "Київ"
+            if locality_is_kyiv or not locality_context
+            else f"{locality_context}, Київська область"
+        )
+
         if kind == "address":
-            query = f"{place} {house}, Київ"
+            query = f"{place} {house}, {location_suffix}"
         elif kind == "street":
-            query = f"{place}, Київ"
+            query = f"вулиця {place}, {location_suffix}"
         elif kind == "metro":
-            query = f"метро {place}, Київ"
+            query = f"метро {place}, {location_suffix}"
         elif kind == "mall":
-            query = f"ТРЦ {place}, Київ"
+            query = f"ТРЦ {place}, {location_suffix}"
         elif kind == "poi":
-            query = f"{place}, Київ"
+            query = f"{place}, {location_suffix}"
         else:
             query = f"{place}, Київська область"
 
@@ -2966,6 +3256,23 @@ async def auto_save_pending_vacancy_markers(app):
             for row in rows:
                 marker_id = None
                 try:
+                    if is_job_seeker_message(row["text"]):
+                        with sqlite3.connect(MAP_DB) as db:
+                            db.execute(
+                                "DELETE FROM pending_map_requests WHERE request_id = ?",
+                                (row["request_id"],)
+                            )
+                        if row["button_message_id"]:
+                            try:
+                                await app.bot.delete_message(
+                                    chat_id=row["chat_id"],
+                                    message_id=row["button_message_id"]
+                                )
+                            except Exception:
+                                pass
+                        print("AUTO MAP SAVE SKIPPED: автор шукає роботу", row["request_id"], flush=True)
+                        continue
+
                     with sqlite3.connect(MAP_DB, timeout=10) as db:
                         db.execute("BEGIN IMMEDIATE")
                         exists = db.execute("SELECT 1 FROM pending_map_requests WHERE request_id = ?", (row["request_id"],)).fetchone()
