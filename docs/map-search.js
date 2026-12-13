@@ -359,7 +359,11 @@ async function searchAddress() {
     'лавіна': 'Lavina Mall', 'лавина': 'Lavina Mall',
     'гулівер': 'Gulliver',
     'оушен плаза': 'Ocean Plaza', 'океан плаза': 'Ocean Plaza',
-    'караван': 'ТРЦ Караван', 'даринок': 'Даринок',
+    'караван': 'ТРЦ Караван', 'даринок': 'Даринок', 'даррінок': 'Даринок',
+    'бесарабка': 'Бессарабський ринок', 'бессарабка': 'Бессарабський ринок',
+    'бесарабський ринок': 'Бессарабський ринок',
+    'бессарабський ринок': 'Бессарабський ринок',
+    'бессарабский рынок': 'Бессарабський ринок',
     'скаймол': 'SkyMall', 'skymall': 'SkyMall',
     'дрім таун': 'Dream Town', 'дрімтаун': 'Dream Town',
     'dream town': 'Dream Town',
@@ -1033,6 +1037,39 @@ async function searchAddress() {
                 categories: String(item.objectClass || '').slice(0, 120)
               };
             })
+          });
+        } else if (requestedMall === 'Даринок' || requestedMall === 'Бессарабський ринок') {
+          const isKyivNamedMarket = function(item) {
+            const lat = Number(item.lat || 0);
+            const lon = Number(item.lon || 0);
+            if (!(lat >= 50.20 && lat <= 50.65 && lon >= 30.20 && lon <= 30.90)) return false;
+            const candidateText = normalize(String(item.name || '') + ' ' + String(item.label || ''));
+            const nameMatch = requestedMall === 'Даринок'
+              ? ['даринок', 'даррінок', 'darynok', 'daryn'].some(token => candidateText.includes(token))
+              : ['бесараб', 'бессараб', 'bessarab'].some(token => candidateText.includes(token));
+            return nameMatch && isPOI(item) && !isMetro(item) && !isSettlement(item) && !isStreet(item);
+          };
+          const marketQueries = requestedMall === 'Даринок'
+            ? ['Даринок, Київ, Україна', 'Darynok Market, Kyiv, Ukraine', 'ринок Даринок Київ']
+            : ['Бессарабський ринок, Київ, Україна', 'Bessarabsky Market, Kyiv, Ukraine', 'Бесарабський ринок, Київ'];
+          const firstMarketResults = await searchGeoapify(
+            requestedMall + ', Київ',
+            { name: requestedMall, city: 'Kyiv', country: 'Ukraine', type: 'amenity' }
+          );
+          allResults.push(...firstMarketResults);
+          let marketFound = firstMarketResults.some(isKyivNamedMarket);
+          for (const marketQuery of marketQueries) {
+            if (marketFound) break;
+            const batch = await searchGeoapify(marketQuery);
+            allResults.push(...batch);
+            marketFound = batch.some(isKyivNamedMarket);
+          }
+          sendSearchLog('kyiv_market_search', {
+            requested: requestedMall,
+            foundInKyiv: marketFound,
+            candidates: allResults.filter(isKyivNamedMarket).slice(0, 8).map(item => ({
+              name: item.name, label: item.label, lat: item.lat, lon: item.lon
+            }))
           });
         } else if (requestedMall === 'Respublika Park') {
           // Шукаємо саме ТРЦ, а не довільний об'єкт зі словом Park.
@@ -2166,7 +2203,18 @@ async function searchAddress() {
           : 'Шукаємо торгові центри та інші об’єкти...');
 
         if (requestedMall || isMallSearchText(originalQuery) || isMallSearchText(placeName)) {
-          if (requestedMall === 'Respublika Park') {
+          if (requestedMall === 'Даринок' || requestedMall === 'Бессарабський ринок') {
+            selectedPlace = results.find(function(item) {
+              const lat = Number(item.lat || 0);
+              const lon = Number(item.lon || 0);
+              if (!(lat >= 50.20 && lat <= 50.65 && lon >= 30.20 && lon <= 30.90)) return false;
+              const candidateText = normalize(String(item.name || '') + ' ' + String(item.label || ''));
+              const nameMatch = requestedMall === 'Даринок'
+                ? ['даринок', 'даррінок', 'darynok', 'daryn'].some(token => candidateText.includes(token))
+                : ['бесараб', 'бессараб', 'bessarab'].some(token => candidateText.includes(token));
+              return nameMatch && isPOI(item) && !isMetro(item) && !isSettlement(item) && !isStreet(item);
+            }) || null;
+          } else if (requestedMall === 'Respublika Park') {
             // Для цього ТРЦ Geoapify повертає назву кирилицею,
             // тому звичайний nameMatches з латинським alias не підходить.
             selectedPlace = results.find(function(item) {
