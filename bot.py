@@ -3099,15 +3099,6 @@ async def find_location_in_announcement(text):
                 add(fallback_candidates, "poi", match.group(0))
                 housing_complex_found = True
 
-        # «Республіка» — самостійна назва об'єкта (ЖК).
-        # Приймаємо українське, російське та поширене помилкове написання,
-        # але в кандидата беремо дослівний фрагмент з оголошення.
-        republic_pattern = (
-            r"(?<!\w)республ[іиыа]к[а-яіїєґ]*(?!\w)"
-        )
-        for match in re.finditer(republic_pattern, prepared, re.IGNORECASE):
-            add(fallback_candidates, "poi", match.group(0))
-
         # Перевіряємо звичайні назви орієнтирів.
         for place in known_places:
             if place == "Республіка" and housing_complex_found:
