@@ -323,7 +323,7 @@ def is_job_seeker_message(text):
     seeking_work = re.compile(
         r"\b(?:" + time_words + r"\s+){0,3}"
         r"(?:(?:я|ми|мы)\s+)?"
-        r"(?:(?:та\s+мій\s+друг|і\s+мій\s+друг|с\s+другом|с\s+товарищем)\s+)?"
+        r"(?:(?:та\s+мій\s+друг|і\s+мій\s+друг|и\s+мой\s+друг|с\s+другом|с\s+товарищем)\s+)?"
         r"(?:шукаю|шукаємо|шукаем|ищу|ищем)\s+"
         r"(?:(?:собі|себе)\s+)?"
         r"(?:" + time_words + r"\s+){0,3}"
@@ -2850,10 +2850,10 @@ async def find_location_in_announcement(text):
         # точність до середини вулиці або центру населеного пункту.
         explicit_street_house = any(
             re.search(
-                r"(?<!\\w)" + street_prefix
-                + r"(?=\\s|(?<=\\.))\\s*"
-                + word + r"(?:\\s+" + word + r"){0,3}?"
-                + r"\\s*,?\\s+" + number + r"(?![\\w:])",
+                r"(?<!\w)" + street_prefix
+                + r"(?=\s|(?<=\.))\s*"
+                + word + r"(?:\s+" + word + r"){0,3}?"
+                + r"\s*,?\s+" + number + r"(?![\w:])",
                 source_line,
                 re.IGNORECASE
             )
