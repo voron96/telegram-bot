@@ -3602,7 +3602,10 @@ async def check_admin_password(update: Update, context: ContextTypes.DEFAULT_TYP
             "/publish — опублікувати оголошення в каналі\n"
             "/chat_off — закрити групу для публікацій\n"
             "/chat_on — відкрити групу для публікацій"
-        )
+        ),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🗓 Заплановані тексти", callback_data="scheduled_posts:list")]
+        ])
     )
     
 # ================= АВТОРИЗАЦІЯ АДМІНІСТРАТОРА =================
@@ -3627,15 +3630,11 @@ async def rozmistyty(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "📝 КОНСТРУКТОР ПОСТІВ\n\n"
         "Надішли текст або фото з підписом. Команди додавай прямо в текст.\n\n"
-        "КНОПКИ:\n"
-        r"\button map" " — кнопка відкриття карти.\n"
-        r"\button user 5273581390" " — кнопка переходу до профілю користувача.\n\n"
-        "ПРИХОВАНЕ ПОСИЛАННЯ:\n"
-        "Встав команду так — адресу в довідці показано як код, вона не відкривається:\n"
-        "<pre>" 
-        + r"\link Дотримуйтеся правил та бережіть себе. Дякуємо за ваш внесок у розвиток PartTimeJobHub (https://t.me/kiev_part_time_job)"
-        + "</pre>\n"
-        "У публікації клікабельним буде все речення, а сама адреса не відображатиметься.\n\n"
+        "КОМАНДИ (натисни на команду, щоб скопіювати):\\n"
+        "<code>\\\\button map</code> — кнопка відкриття карти.\\n"
+        "<code>\\\\button user 5273581390</code> — кнопка профілю користувача.\\n"
+        "<code>\\\\link Дотримуйтеся правил та бережіть себе. Дякуємо за ваш внесок у розвиток PartTimeJobHub (https://t.me/kiev_part_time_job)</code> — приховане посилання.\\n"
+        "У публікації URL не буде видно — клікабельним стане все речення.\\n\\n"
         "ПРИКЛАД ГОТОВОГО ПОСТА:\n"
         "<pre>"
         + "Вітаємо у PartTimeJobHub!\n\n"
@@ -3907,6 +3906,89 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     except Exception as error:
         print("PUBLICATION ERROR:", repr(error))
         await query.answer("Не вдалося опублікувати. Перевір права бота та формат тексту.", show_alert=True)
+
+
+async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+
+    if (
+        query.message.chat.type != "private"
+        or not user
+        or user.id != OWNER_ID
+        or user.id not in admin_sessions
+    ):
+        await query.answer("Спочатку пройди авторизацію командою /admin.", show_alert=True)
+        return
+
+    action = query.data.split(":", 1)[1]
+
+    if action == "list":
+        try:
+            with sqlite3.connect(MAP_DB) as db:
+                rows = db.execute(
+                    "SELECT id, target_chat_id, scheduled_at FROM scheduled_posts ORDER BY scheduled_at"
+                ).fetchall()
+
+            if not rows:
+                await query.edit_message_text(
+                    "🗓 Запланованих публікацій поки немає.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("↻ Оновити", callback_data="scheduled_posts:list")]
+                    ])
+                )
+                await query.answer()
+                return
+
+            buttons = []
+            lines = ["🗓 ЗАПЛАНОВАНІ ПУБЛІКАЦІЇ", ""]
+            for post_id, target_chat_id, scheduled_at in rows:
+                when = datetime.fromisoformat(scheduled_at).astimezone(KYIV_TZ)
+                destination = "чат" if target_chat_id == CHAT_ID else "канал"
+                lines.append(f"• {when.strftime('%d.%m.%Y о %H:%M')} — {destination}")
+                buttons.append([
+                    InlineKeyboardButton(
+                        f"👁 Переглянути №{post_id}",
+                        callback_data=f"scheduled_posts:preview:{post_id}"
+                    )
+                ])
+
+            buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
+            await query.edit_message_text(
+                "\n".join(lines),
+                reply_markup=InlineKeyboardMarkup(buttons)
+            )
+            await query.answer()
+        except Exception as error:
+            print("SCHEDULED POSTS LIST ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося завантажити заплановані тексти.", show_alert=True)
+        return
+
+    if action.startswith("preview:"):
+        try:
+            post_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                row = db.execute(
+                    "SELECT target_chat_id, scheduled_at, payload_json FROM scheduled_posts WHERE id = ?",
+                    (post_id,)
+                ).fetchone()
+
+            if not row:
+                await query.answer("Цю заплановану публікацію вже немає в списку.", show_alert=True)
+                return
+
+            target_chat_id, scheduled_at, payload_json = row
+            when = datetime.fromisoformat(scheduled_at).astimezone(KYIV_TZ)
+            destination = "чат" if target_chat_id == CHAT_ID else "канал"
+            await query.answer("Надсилаю попередній перегляд…")
+            await context.bot.send_message(
+                chat_id=user.id,
+                text=f"👁 ПЕРЕГЛЯД №{post_id}\n🗓 {when.strftime('%d.%m.%Y о %H:%M')}\n📍 Публікація піде в {destination}:"
+            )
+            await publish_post_draft(context.bot, user.id, json.loads(payload_json))
+        except Exception as error:
+            print("SCHEDULED POST PREVIEW ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося показати перегляд.", show_alert=True)
 
 
 async def publish_post_draft(bot, target_chat_id, draft):
@@ -4185,6 +4267,10 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(post_when_callback, pattern=r"^post_when:")
+    )
+
+    app.add_handler(
+        CallbackQueryHandler(scheduled_posts_callback, pattern=r"^scheduled_posts:")
     )
 
     # Отримання тексту для публікації
