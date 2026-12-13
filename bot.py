@@ -3145,51 +3145,10 @@ async def auto_save_pending_vacancy_markers(app):
                     print("AUTO VACANCY MARKER SAVED:", {"request_id": row["request_id"], "marker_id": marker_id}, flush=True)
                 except Exception as error:
                     print("AUTO VACANCY MARKER SAVE ERROR:", row["request_id"], repr(error), flush=True)
-            # Через 90 секунд прибираємо кнопку, якщо мітка не збережена.
-            # Успішне збереження видаляє pending-запис у блоці вище.
-            cutoff = datetime.utcnow().timestamp() - 90
-            with sqlite3.connect(MAP_DB, timeout=10) as db:
-                db.row_factory = sqlite3.Row
-                expired_rows = db.execute("""
-                    SELECT request_id, chat_id, button_message_id, text,
-                           search_address, latitude, longitude, message_timestamp
-                    FROM pending_map_requests
-                    WHERE message_timestamp IS NOT NULL
-                      AND message_timestamp <= ?
-                """, (cutoff,)).fetchall()
+            # Незбережені заявки не видаляємо через 90 секунд:
+            # пошук може завершитися пізніше. Їх прибирає штатний
+            # cleanup_expired_map_requests() після expires_at (50 хвилин).
 
-            for expired in expired_rows:
-                try:
-                    if expired["button_message_id"]:
-                        try:
-                            await app.bot.delete_message(
-                                chat_id=expired["chat_id"],
-                                message_id=expired["button_message_id"]
-                            )
-                        except Exception as delete_error:
-                            if "message to delete not found" not in str(delete_error).lower():
-                                print("UNMAPPED MAP BUTTON DELETE ERROR:", {
-                                    "request_id": expired["request_id"],
-                                    "error": repr(delete_error)
-                                }, flush=True)
-
-                    with sqlite3.connect(MAP_DB, timeout=10) as db:
-                        db.execute(
-                            "DELETE FROM pending_map_requests WHERE request_id = ?",
-                            (expired["request_id"],)
-                        )
-                    print("AUTO MAP REQUEST EXPIRED WITHOUT MARKER:", {
-                        "request_id": expired["request_id"],
-                        "chat_id": expired["chat_id"],
-                        "original_text": expired["text"],
-                        "extracted_query": expired["search_address"],
-                        "latitude": expired["latitude"],
-                        "longitude": expired["longitude"],
-                        "age_seconds": round(datetime.utcnow().timestamp() - float(expired["message_timestamp"]), 1),
-                        "reason": "marker_not_saved_within_90_seconds"
-                    }, flush=True)
-                except Exception as expire_error:
-                    print("AUTO MAP REQUEST EXPIRY ERROR:", expired["request_id"], repr(expire_error), flush=True)
         except Exception as error:
             print("AUTO VACANCY MARKER WORKER ERROR:", repr(error), flush=True)
         await asyncio.sleep(1)
