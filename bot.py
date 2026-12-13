@@ -2602,7 +2602,7 @@ async def find_location_in_announcement(text):
 
     locality_context = min(locality_hits)[2] if locality_hits else ""
     explicit_street_context = bool(re.search(
-        r"(?<!\w)" + street_prefix + r"(?!\w)",
+        r"(?<!\w)" + street_prefix + r"(?=\s|(?<=\.))",
         original,
         re.IGNORECASE
     ))
@@ -2739,7 +2739,7 @@ async def find_location_in_announcement(text):
             # Адреса з явним позначенням типу вулиці.
             re.compile(
                 r"(?<!\w)" + street_prefix
-                + r"\s+(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
+                + r"(?=\s|(?<=\.))\s*(?!в\b|у\b|на\b|до\b|біля\b|поруч\b|"
                 + r"навпроти\b|з\b|із\b|для\b)("
                 + word + r"(?:\s+" + word + r"){0,3}?)"
                 r"\s*,?\s+(" + number + r")(?![\w:])",
@@ -2856,7 +2856,7 @@ async def find_location_in_announcement(text):
 
         # 2. Вулиця без номера, якщо є явний префікс.
         street_re = re.compile(
-            r"(?<!\w)" + street_prefix + r"\s+("
+            r"(?<!\w)" + street_prefix + r"(?=\s|(?<=\.))\s*("
             + word + r"(?:\s+" + word + r"){0,2})",
             re.IGNORECASE
         )
