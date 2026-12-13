@@ -400,6 +400,7 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
 
         # Відомі варіанти написання Вишневого в геокодерах.
         locality_variants = {
+            "київ": {"київ", "киев", "kyiv", "kiev"},
             "вишневе": {"вишневе", "вишнево", "vyshneve", "vishneve"},
             "ірпінь": {"ірпінь", "ирпень", "irpin"},
             "бровари": {"бровари", "бровары", "brovary"},
@@ -415,6 +416,14 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         expected_locality_names = locality_variants.get(
             requested_locality_norm,
             {requested_locality_norm} if requested_locality_norm else set()
+        )
+
+        is_street_search = bool(
+            requested_house or re.match(
+                r"^(?:вулиця|вул\\.?|улица|ул\\.?)\\s*",
+                search_address,
+                re.IGNORECASE
+            )
         )
 
         latitude = longitude = None
@@ -462,7 +471,10 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                     continue
 
                                 provider_street = str(item.get("street") or "")
-                                if street_query and address_norm(street_query) not in address_norm(provider_street):
+                                if is_street_search and (
+                                    not provider_street or
+                                    address_norm(street_query) not in address_norm(provider_street)
+                                ):
                                     continue
 
                                 if requested_house:
