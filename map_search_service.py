@@ -144,6 +144,83 @@ def map_best_match(results, requested, predicate=None):
     matches.sort(key=score, reverse=True)
     return matches[0] if matches else None
 
+def map_find_metro_station(results, requested_name):
+    """Ті самі правила підтвердження станції, що й у docs/map-search.js."""
+    wanted = map_norm(requested_name)
+    known_station = any(map_norm(name) == wanted for name in MAP_METRO_NAMES)
+    ranked = []
+
+    for item in results:
+        typ = map_item_type(item)
+        name = map_norm(item.get("name"))
+        label = map_norm(item.get("label"))
+        exact_name = name == wanted
+        label_match = map_name_matches(label, requested_name)
+        lat = float(item.get("lat") or 0)
+        lon = float(item.get("lon") or 0)
+        in_kyiv = 50.20 <= lat <= 50.65 and 30.20 <= lon <= 30.90
+        street = map_is_street(item)
+        settlement = map_is_settlement(item)
+        station_type = any(word in typ for word in (
+            "station", "subway", "metro", "railway", "public_transport", "transport"
+        ))
+        name_match = map_name_matches(name, requested_name) or label_match
+
+        nearby_exact_count = 1
+        if exact_name:
+            for other in results:
+                if other is item or map_norm(other.get("name")) != wanted:
+                    continue
+                other_lat = float(other.get("lat") or 0)
+                other_lon = float(other.get("lon") or 0)
+                distance = math.hypot(
+                    (lat - other_lat) * 111000,
+                    (lon - other_lon) * 111000 * math.cos(math.radians(lat))
+                )
+                if distance <= 600:
+                    nearby_exact_count += 1
+
+        known_station_cluster = known_station and exact_name and nearby_exact_count >= 2
+        accepted = (
+            in_kyiv and name_match and not street and not settlement
+            and (map_is_metro(item) or station_type or known_station_cluster)
+        )
+        if not accepted:
+            reason = (
+                "поза межами Києва" if not in_kyiv else
+                "визначено як вулицю" if street else
+                "визначено як населений пункт" if settlement else
+                "назва не збігається" if not name_match else
+                "немає ознак станції метро"
+            )
+        else:
+            reason = "ПРИЙНЯТО"
+
+        print("MAP METRO CANDIDATE:", {
+            "requested": requested_name,
+            "name": str(item.get("name") or "")[:100],
+            "label": str(item.get("label") or "")[:180],
+            "type": typ[:120], "lat": lat, "lon": lon,
+            "exact_name": exact_name, "label_match": label_match,
+            "station_type": station_type,
+            "nearby_exact_name_count": nearby_exact_count,
+            "known_station_cluster": known_station_cluster,
+            "accepted": accepted, "reason": reason
+        }, flush=True)
+
+        if accepted:
+            score = (
+                (1000 if exact_name else 0)
+                + (300 if map_is_metro(item) else 0)
+                + (200 if station_type else 0)
+                + (50 if label_match else 0)
+            )
+            ranked.append((score, item))
+
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
+    return ranked[0][1] if ranked else None
+
+
 def map_exact_respublika_park(item):
     name = map_norm(item.get("name") or "")
     if name.startswith("трц "):
@@ -341,9 +418,13 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                 results = await map_geoapify(session, original, {
                     "name": place_name, "city": "Kyiv", "country": "Ukraine", "type": "amenity"
                 })
-                if not any(map_is_metro(item) and map_name_matches(item.get("name"), place_name) for item in results):
-                    results.extend(await map_geoapify(session, original))
-                selected = map_best_match(results, place_name, lambda item: map_is_metro(item) and not map_is_street(item) and not map_is_settlement(item))
+                # Не вважаємо наявність будь-якої станції достатньою:
+                # Geoapify може повернути іншу станцію з непорожньою відповіддю.
+                selected = map_find_metro_station(results, place_name)
+                if not selected:
+                    text_results = await map_geoapify(session, original)
+                    results.extend(text_results)
+                    selected = map_find_metro_station(results, place_name)
 
             elif is_settlement_query:
                 results = await map_geoapify(session, place_name + ", Україна", {"type": "city"})
@@ -376,9 +457,10 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                     label_name = label_match.group(1) if label_match else ""
                     typ = map_item_type(item)
                     category = any(word in typ for word in ("building", "residential", "apartments", "house"))
+                    looks_like_construction = raw_name.startswith(("будівництво", "будмайданчик", "майданчик"))
                     return has_prefix and (
                         map_name_matches(housing_name, place_name) or map_name_matches(label_name, place_name)
-                    ) and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item) and (
+                    ) and not looks_like_construction and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item) and (
                         category or "amenity" in typ or not typ
                     )
                 selected = map_best_match(results, place_name, housing_match)
