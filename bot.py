@@ -494,29 +494,6 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                 break
 
         if latitude is None or longitude is None:
-            api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
-            if api_key:
-                params = {"text": search_address, "format": "json", "lang": "uk",
-                          "filter": "countrycode:ua", "bias": "proximity:30.5234,50.4501",
-                          "limit": "20", "apiKey": api_key}
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
-                    async with session.get("https://api.geoapify.com/v1/geocode/search", params=params) as response:
-                        if response.status == 200:
-                            data = await response.json()
-                            for item in data.get("results") or []:
-                                lat, lon = float(item.get("lat") or 0), float(item.get("lon") or 0)
-                                if not (49.15 <= lat <= 51.85 and 29.15 <= lon <= 32.25):
-                                    continue
-                                if house_match:
-                                    if str(item.get("housenumber") or "").lower() != house_match.group(1).lower():
-                                        continue
-                                    if street_query.lower() not in str(item.get("street") or "").lower():
-                                        continue
-                                latitude, longitude = lat, lon
-                                label = str(item.get("formatted") or search_address)
-                                break
-
-        if latitude is None or longitude is None:
             with sqlite3.connect(MAP_DB) as db:
                 db.execute("UPDATE pending_map_requests SET search_address = ? WHERE request_id = ?", (search_address, request_id))
             print("AUTO LOCATION: координати поки не знайдено; повторимо фоновий пошук", request_id, search_address, flush=True)
