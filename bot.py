@@ -3149,6 +3149,22 @@ async def find_location_in_announcement(text):
             if re.search(pattern, normalized_line):
                 add(fallback_candidates, "mall", mall)
 
+        # Та сама назва ТРЦ, яку використовує пошук у режимі перегляду:
+        # «Республіка» / поширена помилка «Ресубліка» -> Respublika Park.
+        # Не спрацьовує на назву країни «Республіка Білорусь».
+        mall_aliases = {
+            "республіка": "Respublika Park",
+            "ресубліка": "Respublika Park",
+            "respublika": "Respublika Park"
+        }
+        for alias, canonical_mall in mall_aliases.items():
+            alias_pattern = (
+                r"(?<!\w)" + re.escape(norm(alias)) +
+                r"(?!\w)(?!\s+білорус\w*)"
+            )
+            if re.search(alias_pattern, normalized_line):
+                add(fallback_candidates, "mall", canonical_mall)
+
         # 8. Інші об'єкти, не торгові центри.
         poi_re = re.compile(
             r"\b(БЦ|бізнес[- ]центр|школа|університет|коледж|ринок|"
