@@ -3756,10 +3756,10 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             target_user = await context.bot.get_chat(target_user_id)
             display_name = " ".join(
                 part for part in [target_user.first_name, target_user.last_name] if part
-            ).strip() or (f"@{target_user.username}" if target_user.username else "Користувач")
+            ).strip() or (f"@{target_user.username}" if target_user.username else "Написати роботодавцю")
         except Exception as error:
             print("POST USER BUTTON LOOKUP ERROR:", target_user_id, repr(error))
-            display_name = "Користувач"
+            display_name = "Написати роботодавцю"
 
         buttons.append(InlineKeyboardButton(
             display_name[:64],
