@@ -2864,7 +2864,7 @@ async def find_location_in_announcement(text):
         # Якщо в рядку є вулиця разом із номером будинку,
         # але парсер не зміг надійно виділити адресу, не знижуємо
         # точність до середини вулиці або центру населеного пункту.
-        explicit_street_house = any(
+        explicit_street_house = explicit_street_house or any(
             re.search(
                 r"(?<!\w)" + street_prefix
                 + r"(?=\s|(?<=\.))\s*"
