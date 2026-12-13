@@ -3101,9 +3101,6 @@ async def find_location_in_announcement(text):
 
         # Перевіряємо звичайні назви орієнтирів.
         for place in known_places:
-            if place == "Республіка" and housing_complex_found:
-                continue
-
             place_pattern = (
                 r"(?<!\w)" + re.escape(norm(place)) + r"(?!\w)"
             )
@@ -3111,6 +3108,30 @@ async def find_location_in_announcement(text):
             match = re.search(place_pattern, prepared, re.IGNORECASE)
             if match:
                 add(fallback_candidates, "poi", match.group(0))
+
+        # Окрему назву «Республіка» розпізнаємо як пошуковий фрагмент,
+        # але не вирішуємо самі, який саме об'єкт має на увазі автор.
+        # Не витягуємо її з назви країни «Республіка Білорусь».
+        republic_match = re.search(
+            r"(?<!\w)(республіка|республика)(?!\w)"
+            r"(?!\s+(?:білорусь|беларусь|белоруссия)\b)",
+            prepared,
+            re.IGNORECASE
+        )
+        if republic_match:
+            republic_prefix = prepared[:republic_match.start()]
+            is_location_context = (
+                not republic_prefix.strip()
+                or bool(re.search(r"[,;:.()\-]\s*$", republic_prefix))
+                or bool(re.search(
+                    r"\b(?:біля|поруч|навпроти|на\s+території|"
+                    r"орієнтир|район|поблизу|жк|трц|тц)\s*$",
+                    republic_prefix,
+                    re.IGNORECASE
+                ))
+            )
+            if is_location_context:
+                add(fallback_candidates, "poi", republic_match.group(1))
 
         # 6. Медичні заклади.
         medical_re = re.compile(
