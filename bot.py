@@ -447,9 +447,21 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                     ) as response:
                         data = await response.json()
                         result = data.get("result") or {}
+                        house_message = str(result.get("message") or "").casefold()
+                        nearby_house_estimate = (
+                            "між сусідніми адресами" in house_message
+                            or "найближчого будинку" in house_message
+                        )
                         if data.get("found") and (
                             result.get("matchType") == "exact"
-                            and (not requested_house or result.get("exact") is True)
+                            and (
+                                not requested_house
+                                or result.get("exact") is True
+                                or (
+                                    result.get("resultType") == "dictionary_address"
+                                    and nearby_house_estimate
+                                )
+                            )
                         ):
                             latitude, longitude = float(result["lat"]), float(result["lon"])
                             label = str(result.get("label") or search_address)
@@ -3113,8 +3125,11 @@ async def find_location_in_announcement(text):
         # check_map_request_access передає карті лише detected[0].
         priority = {
             "mall": 0,
-            "street": 1,
-            "metro": 2,
+            # Якщо назва без уточнення одночасно є вулицею і станцією,
+            # віддаємо перевагу станції метро. Явне "вул." нижче
+            # залишає тільки вуличні кандидати.
+            "metro": 1,
+            "street": 2,
             "poi": 3,
             "locality": 4
         }
