@@ -2692,23 +2692,8 @@ async def find_location_in_announcement(text):
         "Мармелад", "Охматдит"
     ]
 
-    place_aliases = {
-        "ахматдит": "Охматдит",
-        "ахмадит": "Охматдит",
-        "охмадит": "Охматдит",
-        "охмат дит": "Охматдит",
-        "республіка": "Respublika Park",
-        "республіка парк": "Respublika Park",
-        "ресубліка": "Respublika Park",
-        "ретровиль": "Ретровіль",
-        "блок бастер": "Блокбастер",
-        "оушен плаза": "Ocean Plaza",
-        "океан плаза": "Ocean Plaza",
-        "дрім таун": "Dream Town",
-        "дрімтаун": "Dream Town",
-        "рівер молл": "River Mall",
-        "ривер молл": "River Mall"
-    }
+    # Не підміняємо назви об'єктів псевдонімами: початковий текст
+    # оголошення має дійти до пошуку карти без перейменування.
 
     forbidden = {
         # Слова з оголошень про роботу
@@ -2984,26 +2969,17 @@ async def find_location_in_announcement(text):
 
         housing_complex_found = False
 
-        housing_patterns = {
-            "республіка": (
-                r"\bжк\.?\s+республік(?:а|и|у|ою|і)\b",
-                "ЖК Республіка"
-            )
-        }
+        housing_patterns = [
+            # Обидва порядки слів; зберігаємо точний фрагмент оголошення.
+            r"\bжк\.?\s+республік(?:а|и|у|ою|і)\b",
+            r"\bреспублік(?:а|и|у|ою|і)\s+жк\.?\b"
+        ]
 
-        for key, (pattern, correct_name) in housing_patterns.items():
-            if re.search(pattern, normalized_line):
-                add(fallback_candidates, "poi", correct_name)
+        for pattern in housing_patterns:
+            match = re.search(pattern, prepared, re.IGNORECASE)
+            if match:
+                add(fallback_candidates, "poi", match.group(0))
                 housing_complex_found = True
-
-        # Перевіряємо помилкові написання відомих об'єктів.
-        for alias, correct_name in place_aliases.items():
-            alias_pattern = (
-                r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
-            )
-
-            if re.search(alias_pattern, normalized_line):
-                add(fallback_candidates, "poi", correct_name)
 
         # Перевіряємо звичайні назви орієнтирів.
         for place in known_places:
@@ -3014,8 +2990,9 @@ async def find_location_in_announcement(text):
                 r"(?<!\w)" + re.escape(norm(place)) + r"(?!\w)"
             )
 
-            if re.search(place_pattern, normalized_line):
-                add(fallback_candidates, "poi", place)
+            match = re.search(place_pattern, prepared, re.IGNORECASE)
+            if match:
+                add(fallback_candidates, "poi", match.group(0))
 
         # 6. Медичні заклади.
         medical_re = re.compile(
