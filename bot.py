@@ -427,13 +427,13 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
         def object_name_norm(value):
             value = str(value or "").strip().strip(' «»"')
             value = re.sub(
-                r"^(?:жк|житловий комплекс)\\s+",
+                r"^(?:жк|житловий комплекс)\s+",
                 "",
                 value,
                 flags=re.IGNORECASE
             )
             value = re.sub(
-                r"\\s+(?:жк|житловий комплекс)\\.?$",
+                r"\s+(?:жк|житловий комплекс)\.?$",
                 "",
                 value,
                 flags=re.IGNORECASE
