@@ -2904,11 +2904,16 @@ async def find_location_in_announcement(text):
                 re.IGNORECASE
             ),
 
-            # Окрема назва вулиці перед номером
-            # навіть усередині речення.
+            # Повна назва вулиці з кількох слів перед номером будинку.
             re.compile(
-                r"(?<!\w)(" + word + r")"
-                r"\s+(" + number + r")(?![\w:])",
+                r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){1,3})"
+                r"\\s+(" + number + r")(?![\\w:])",
+                re.IGNORECASE
+            ),
+            # Окрема коротка назва вулиці перед номером.
+            re.compile(
+                r"(?<!\\w)(" + word + r")"
+                r"\\s+(" + number + r")(?![\\w:])",
                 re.IGNORECASE
             ),
             # Тип вулиці може стояти після назви: "Столичне шосе, 103".
@@ -2944,7 +2949,7 @@ async def find_location_in_announcement(text):
                 ))
                 street_suffix = re.search(
                     r"(?:івська|ївська|инська|інська|ська|цька|зька|"
-                    r"ова|єва|ева|ина|іна|ів|їв)$",
+                    r"ова|єва|ева|ина|іна|ана|ола|ів|їв)$",
                     norm(street_name)
                 )
                 # "Освіти" — реальна назва вулиці, але її закінчення
@@ -2952,8 +2957,7 @@ async def find_location_in_announcement(text):
                 known_single_word_streets = {"освіти"}
 
                 if (
-                    len(street_words) == 1
-                    and not has_street_prefix
+                    not has_street_prefix
                     and not street_suffix
                     and norm(street_name) not in known_single_word_streets
                     and norm(street_name) not in dictionary_street_names
@@ -3088,9 +3092,10 @@ async def find_location_in_announcement(text):
         housing_complex_found = False
 
         housing_patterns = [
-            # Обидва порядки слів; зберігаємо точний фрагмент оголошення.
-            r"\bжк\.?\s+республік(?:а|и|у|ою|і)\b",
-            r"\bреспублік(?:а|и|у|ою|і)\s+жк\.?\b"
+            # Універсально розпізнаємо ЖК, а не лише ЖК «Республіка».
+            r"(?<!\\w)(?:жк\\.?|житловий\\s+комплекс)\\s*[«\\\"']?("
+            + word + r"(?:\\s+" + word + r"){0,3})(?:[»\\\"']|(?=\\s*(?:[,;()]|$)))",
+            r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){0,3})\\s+жк\\.?(?!\\w)",
         ]
 
         for pattern in housing_patterns:
@@ -3155,14 +3160,21 @@ async def find_location_in_announcement(text):
 
         # 7. ТРЦ / ТЦ — окремий тип об'єкта.
         mall_re = re.compile(
-            r"(?<!\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\s+центр|"
-            r"торгов(?:ий|ельний)\s+комплекс)\s*[«\"']?"
-            r"(" + word + r"(?:\s+" + word + r"){0,3})",
+            r"(?<!\\w)(?:ТРЦ|ТЦ|торгов(?:ий|ельний)\\s+центр|"
+            r"торгов(?:ий|ельний)\\s+комплекс)\\s*[«\\\"']?"
+            r"(" + word + r"(?:\\s+" + word + r"){0,3})",
+            re.IGNORECASE
+        )
+        mall_suffix_re = re.compile(
+            r"(?<!\\w)(" + word + r"(?:\\s+" + word + r"){0,3})\\s+(?:ТРЦ|ТЦ)(?!\\w)",
             re.IGNORECASE
         )
 
         for match in mall_re.finditer(prepared):
-            add(fallback_candidates, "mall", match.group(1).strip(" «\"'"))
+            add(fallback_candidates, "mall", match.group(1).strip(" «\\\"'"))
+
+        for match in mall_suffix_re.finditer(prepared):
+            add(fallback_candidates, "mall", match.group(1).strip(" «\\\"'"))
 
         # Відомі ТРЦ розпізнаємо і без слів "ТРЦ" або "ТЦ".
         for mall in known_malls:
