@@ -500,13 +500,29 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                     ))
 
             else:
-                results = await map_geoapify(session, original)
-                selected = map_best_match(results, place_name, lambda item: (
-                    map_is_poi(item) and not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
-                ))
+                # Послідовність як у ручному пошуку:
+                # населений пункт -> POI -> вулиця -> останній точний об'єкт.
+                search_query = original
+                if not requested_locality:
+                    search_query = original + ", Київ"
+                results = await map_geoapify(session, search_query)
+
+                if not explicit_street:
+                    selected = map_best_match(results, place_name, map_is_settlement)
+
                 if not selected:
                     selected = map_best_match(results, place_name, lambda item: (
-                        not map_is_metro(item) and not map_is_settlement(item) and not map_is_street(item)
+                        map_is_poi(item) and not map_is_metro(item)
+                        and not map_is_settlement(item) and not map_is_street(item)
+                    ))
+
+                if not selected and not explicit_housing:
+                    selected = map_best_match(results, place_name, map_is_street)
+
+                if not selected and not explicit_housing:
+                    selected = map_best_match(results, place_name, lambda item: (
+                        not map_is_metro(item) and not map_is_settlement(item)
+                        and not map_is_street(item)
                     ))
 
             if not selected:
