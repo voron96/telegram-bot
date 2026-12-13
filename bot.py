@@ -3039,7 +3039,7 @@ async def find_location_in_announcement(text):
         # Приймаємо українське, російське та поширене помилкове написання,
         # але в кандидата беремо дослівний фрагмент з оголошення.
         republic_pattern = (
-            r"(?<!\\w)республ[іиыа]к[а-яіїєґ]*(?!\\w)"
+            r"(?<!\w)республ[іиыа]к[а-яіїєґ]*(?!\w)"
         )
         for match in re.finditer(republic_pattern, prepared, re.IGNORECASE):
             add(fallback_candidates, "poi", match.group(0))
