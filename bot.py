@@ -2560,10 +2560,10 @@ async def find_location_in_announcement(text):
         # Відомі ринки та їхні поширені написання.
         # Перевіряємо кожен очищений рядок після створення prepared.
         market_alias_patterns = [
-            (r"(?<!\\w)(?:бесарабк\\w*|бессарабк\\w*)(?!\\w)", "poi"),
-            (r"(?<!\\w)(?:бесарабськ\\w*|бессарабськ\\w*|бессарабск\\w*)\\s+рин\\w*(?!\\w)", "poi"),
-            (r"(?<!\\w)дарринок(?!\\w)", "mall"),
-            (r"(?<!\\w)даринок(?!\\w)", "mall"),
+            (r"(?<!\w)(?:бесарабк\w*|бессарабк\w*)(?!\w)", "poi"),
+            (r"(?<!\w)(?:бесарабськ\w*|бессарабськ\w*|бессарабск\w*)\s+рин\w*(?!\w)", "poi"),
+            (r"(?<!\w)дарринок(?!\w)", "mall"),
+            (r"(?<!\w)даринок(?!\w)", "mall"),
         ]
         for market_pattern, market_kind in market_alias_patterns:
             market_match = re.search(market_pattern, prepared, re.IGNORECASE)
