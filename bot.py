@@ -29,6 +29,7 @@ import math
 from urllib.parse import parse_qsl, urlparse
 from aiohttp import web
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from map_search_service import resolve_pending_vacancy, create_background_task as create_map_background_task
 
 # ================= НАЛАШТУВАННЯ =================
@@ -47,6 +48,7 @@ MIN_TEXT_LEN = 50
 MAX_EMOJI = 8
 MUTE_HOURS = 6
 KIEV_OFFSET = timedelta(hours=3)
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 warn_short_text = set()
 daily_message_id = None
@@ -3675,7 +3677,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if context.user_data.get("waiting_for_schedule_time"):
         value = (message.text or "").strip()
-        if not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", value):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
             await message.reply_text("Введи час у форматі ГГ:ХХ, наприклад 14:00. Публікація буде завтра за київським часом.")
             return
 
@@ -3686,7 +3688,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             await message.reply_text("Чернетку не знайдено. Почни створення заново командою /post.")
             return
 
-        now_kyiv = datetime.utcnow() + KIEV_OFFSET
+        now_kyiv = datetime.now(KYIV_TZ)
         hour, minute = map(int, value.split(":"))
         scheduled_at = (now_kyiv + timedelta(days=1)).replace(
             hour=hour, minute=minute, second=0, microsecond=0
