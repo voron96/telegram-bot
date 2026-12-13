@@ -2608,6 +2608,24 @@ async def find_location_in_announcement(text):
                 explicit_locality
             ))
 
+    # Скорочення "м." вважаємо містом лише коли після назви
+    # явно йде вулиця; окреме "м. Видубичі" може означати метро.
+    short_city_match = re.search(
+        r"(?<!\w)м\.?\s+(.+?)(?=\s+(?:" + street_prefix + r")(?=\s|(?<=\.)|[.,]|$))",
+        original,
+        re.IGNORECASE
+    )
+    if short_city_match:
+        short_city = re.sub(
+            r"\s+", " ", short_city_match.group(1)
+        ).strip(" .,-")
+        if short_city:
+            locality_hits.append((
+                short_city_match.start(),
+                -len(norm(short_city)),
+                short_city
+            ))
+
     locality_context = min(locality_hits)[2] if locality_hits else ""
     explicit_street_context = bool(re.search(
         r"(?<!\w)" + street_prefix + r"(?=\s|(?<=\.))",
