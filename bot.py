@@ -2437,6 +2437,44 @@ async def find_location_in_announcement(text):
         "Корчувате"
     ]
 
+    locality_aliases = {
+        "вишнево": "Вишневе", "ирпень": "Ірпінь",
+        "бровары": "Бровари", "борисполь": "Бориспіль",
+        "васильков": "Васильків", "обухов": "Обухів",
+        "коцюбинское": "Коцюбинське", "чабаны": "Чабани",
+        "крюковщина": "Крюківщина",
+        "софиевская борщаговка": "Софіївська Борщагівка",
+        "петропавловская борщаговка": "Петропавлівська Борщагівка",
+        "белогородка": "Білогородка", "вышгород": "Вишгород",
+        "гатное": "Гатне", "хотов": "Хотів",
+        "корчувайте": "Корчувате"
+    }
+
+    # Зберігаємо населений пункт як контекст адреси.
+    # Саме місто не повинно підміняти вулицю, якщо її не знайдено.
+    normalized_original = norm(original)
+    locality_hits = []
+    for locality in known_localities:
+        match = re.search(
+            r"(?<!\\w)" + re.escape(norm(locality)) + r"(?!\\w)",
+            normalized_original
+        )
+        if match:
+            locality_hits.append((match.start(), -len(norm(locality)), locality))
+    for alias, canonical in locality_aliases.items():
+        match = re.search(
+            r"(?<!\\w)" + re.escape(norm(alias)) + r"(?!\\w)",
+            normalized_original
+        )
+        if match:
+            locality_hits.append((match.start(), -len(norm(alias)), canonical))
+    locality_context = min(locality_hits)[2] if locality_hits else ""
+    explicit_street_context = bool(re.search(
+        r"(?<!\\w)" + street_prefix + r"(?!\\w)",
+        original,
+        re.IGNORECASE
+    ))
+
     # Назви вулиць беремо з того самого київського словника,
     # який використовує пошук карти. Це дозволяє розпізнавати
     # короткі/нестандартні назви перед номером будинку.
@@ -2845,9 +2883,6 @@ async def find_location_in_announcement(text):
 
         # 9. Відомі населені пункти та поширене написання
         # «Корчувайте» замість назви місцевості «Корчувате».
-        locality_aliases = {
-            "корчувайте": "Корчувате"
-        }
         for alias, locality in locality_aliases.items():
             alias_pattern = (
                 r"(?<!\w)" + re.escape(norm(alias)) + r"(?!\w)"
@@ -2893,8 +2928,12 @@ async def find_location_in_announcement(text):
             "poi": 3,
             "locality": 4
         }
+        available_fallback = [
+            item for item in fallback_candidates
+            if not (explicit_street_context and item["kind"] == "locality")
+        ]
         candidates = sorted(
-            fallback_candidates,
+            available_fallback,
             key=lambda item: priority.get(item["kind"], 9)
         )[:1]
 
@@ -2909,16 +2948,21 @@ async def find_location_in_announcement(text):
         place = candidate["name"]
         house = candidate.get("house")
 
+        location_suffix = (
+            f"{locality_context}, Київська область"
+            if locality_context else "Київ"
+        )
+
         if kind == "address":
-            query = f"{place} {house}, Київ"
+            query = f"{place} {house}, {location_suffix}"
         elif kind == "street":
-            query = f"{place}, Київ"
+            query = f"вулиця {place}, {location_suffix}"
         elif kind == "metro":
-            query = f"метро {place}, Київ"
+            query = f"метро {place}, {location_suffix}"
         elif kind == "mall":
-            query = f"ТРЦ {place}, Київ"
+            query = f"ТРЦ {place}, {location_suffix}"
         elif kind == "poi":
-            query = f"{place}, Київ"
+            query = f"{place}, {location_suffix}"
         else:
             query = f"{place}, Київська область"
 
