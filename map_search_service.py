@@ -60,6 +60,29 @@ MAP_METRO_NAMES = [
     "Контрактова площа", "Тараса Шевченка", "Почайна", "Оболонь",
     "Мінська", "Героїв Дніпра"
 ]
+MAP_LOCATION_FORM_ALIASES = {
+    "хрещатику": ("Хрещатик", "street"),
+    "хрещатика": ("Хрещатик", "street"),
+    "освіті": ("Освіти", "street"),
+    "освіту": ("Освіти", "street"),
+    "березняках": ("Березняки", "area"),
+    "березняків": ("Березняки", "area"),
+    "троєщині": ("Троєщина", "area"),
+    "троещине": ("Троєщина", "area"),
+    "оболоні": ("Оболонь", "area"),
+    "позняках": ("Позняки", "area"),
+    "осокорках": ("Осокорки", "area"),
+    "дарниці": ("Дарниця", "area"),
+    "нивках": ("Нивки", "area"),
+    "святошині": ("Святошин", "area"),
+    "печерську": ("Печерськ", "area"),
+    "соломянці": ("Солом’янка", "area"),
+    "виноградарі": ("Виноградар", "area"),
+    "бортничах": ("Бортничі", "area"),
+    "лісовому": ("Лісовий масив", "area"),
+    "хрещатик": ("Хрещатик", "street"),
+    "освіти": ("Освіти", "street")
+}
 MAP_METRO_ALIASES = {
     "лукяновку": "Лук’янівська", "лукянівку": "Лук’янівська",
     "лукьяновку": "Лук’янівська", "лукяновка": "Лук’янівська",
@@ -373,6 +396,14 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
         place_name = query[:house_match.start()].strip(" ,") if house_match else query.strip(" ,")
         normalized_name = map_norm(place_name)
 
+        location_form = MAP_LOCATION_FORM_ALIASES.get(normalized_name)
+        location_kind = location_form[1] if location_form else ""
+        if location_form:
+            place_name = location_form[0]
+            normalized_name = map_norm(place_name)
+            if location_kind == "street":
+                explicit_street = True
+
         requested_mall = "" if explicit_housing else MAP_MALL_ALIASES.get(normalized_name, "")
         requested_healthcare = MAP_HEALTHCARE_ALIASES.get(normalized_name, "")
         metro_name = MAP_METRO_ALIASES.get(normalized_name, "")
@@ -386,6 +417,7 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
             place_name = metro_name
 
         is_address = bool(requested_house or explicit_street)
+        is_area_query = location_kind == "area"
         is_metro_query = not explicit_city and not explicit_street and not requested_house and bool(explicit_metro or metro_name)
         is_healthcare_query = bool(explicit_healthcare or requested_healthcare)
         is_housing_query = bool(explicit_housing)
@@ -425,6 +457,50 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
 
                 if not selected and locality_is_kyiv:
                     selected = await map_dictionary(session, street_query, requested_house)
+
+            elif is_area_query:
+                # Район/масив шукаємо як окремий географічний об'єкт,
+                # не дозволяємо POI або місту підмінити район.
+                results = await map_geoapify(
+                    session, place_name + ", Kyiv, Ukraine"
+                )
+                wanted_area = map_norm(place_name)
+                area_candidates = []
+                for item in results:
+                    typ = map_item_type(item)
+                    name = map_norm(item.get("name"))
+                    label_first = map_norm(str(item.get("label") or "").split(",")[0])
+                    suburb = map_norm(item.get("suburb") or "")
+                    county = map_norm(item.get("county") or "")
+                    area_type = any(word in typ for word in (
+                        "district", "suburb", "neighbourhood", "neighborhood",
+                        "quarter", "borough", "city_district"
+                    ))
+                    exact_area = (
+                        name == wanted_area or label_first == wanted_area
+                        or suburb == wanted_area or county == wanted_area
+                    )
+                    accepted = (
+                        exact_area and area_type
+                        and not map_is_metro(item)
+                        and not map_is_settlement(item)
+                        and not map_is_street(item)
+                        and not map_is_poi(item)
+                    )
+                    print("MAP AREA CANDIDATE:", {
+                        "requested": place_name,
+                        "name": item.get("name"),
+                        "label": str(item.get("label") or "")[:180],
+                        "type": typ[:120],
+                        "suburb": item.get("suburb"),
+                        "county": item.get("county"),
+                        "accepted": accepted
+                    }, flush=True)
+                    if accepted:
+                        score = 100 if name == wanted_area else 50 if label_first == wanted_area else 25
+                        area_candidates.append((score, item))
+                area_candidates.sort(key=lambda pair: pair[0], reverse=True)
+                selected = area_candidates[0][1] if area_candidates else None
 
             elif is_metro_query:
                 results = await map_geoapify(session, original, {
@@ -544,7 +620,8 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                     "request_id": request_id, "query": original,
                     "query_type": "address" if is_address else "mall" if is_mall_query else
                                   "housing" if is_housing_query else "healthcare" if is_healthcare_query else
-                                  "metro" if is_metro_query else "settlement" if is_settlement_query else "poi",
+                                  "area" if is_area_query else "metro" if is_metro_query else
+                                  "settlement" if is_settlement_query else "poi",
                     "candidate_count": len(results),
                     "candidates": [{
                         "name": str(item.get("name") or "")[:100],
