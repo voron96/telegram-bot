@@ -17,7 +17,7 @@ def create_background_task(coro):
     task.add_done_callback(background_tasks.discard)
     return task
 
-async def map_search_resolve_pending_vacancy(request_id, search_address, chat_id=None, message_id=None):
+async def resolve_pending_vacancy(request_id, search_address, chat_id=None, message_id=None):
     """Фоновий пошуковий механізм карти: отримує текст і повертає координати для автозбереження."""
     try:
         with sqlite3.connect(MAP_DB) as db:
@@ -310,7 +310,7 @@ async def map_search_resolve_pending_vacancy(request_id, search_address, chat_id
                 ).fetchone()
             if still_pending:
                 create_background_task(
-                    map_search_resolve_pending_vacancy(request_id, search_address, chat_id, message_id)
+                    resolve_pending_vacancy(request_id, search_address, chat_id, message_id)
                 )
             return
         if not (49.15 <= latitude <= 51.85 and 29.15 <= longitude <= 32.25):
