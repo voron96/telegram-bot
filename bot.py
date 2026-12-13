@@ -3073,8 +3073,16 @@ async def find_location_in_announcement(text):
             station_pattern = (
                 r"(?<!\w)" + re.escape(norm(station)) + r"(?!\w)"
             )
-            if re.search(station_pattern, normalized_line):
-                add(fallback_candidates, "metro", match.group(0))
+            station_match = re.search(
+                r"(?<!\\w)" + re.escape(station) + r"(?!\\w)",
+                prepared,
+                re.IGNORECASE
+            )
+            if station_match:
+                add(
+                    fallback_candidates, "metro",
+                    station_match.group(0), query=station_match.group(0)
+                )
 
         # Російський варіант написання станції «Дорогожичі».
         # Нормалізуємо лише цю відому назву, не змінюючи інші слова оголошення.
