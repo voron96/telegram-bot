@@ -3162,7 +3162,7 @@ async def find_location_in_announcement(text):
                 r"(?<!\w)" + re.escape(norm(alias)) +
                 r"(?!\w)(?!\s+білорус\w*)"
             )
-            if re.search(alias_pattern, normalized_line):
+            if not housing_complex_found and re.search(alias_pattern, normalized_line):
                 add(fallback_candidates, "mall", canonical_mall)
 
         # 8. Інші об'єкти, не торгові центри.
