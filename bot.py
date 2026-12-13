@@ -4000,13 +4000,13 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 preview_warning = str(preview_error)[:700]
 
                 # Якщо Telegram не прийняв фото або кнопки, показуємо хоча б текст поста.
-                plain_text = re.sub(r"</?a\\b[^>]*>", "", draft.get("text", ""), flags=re.IGNORECASE)
+                plain_text = re.sub(r"</?a\b[^>]*>", "", draft.get("text", ""), flags=re.IGNORECASE)
                 plain_text = re.sub(r"<[^>]+>", "", plain_text)
                 plain_text = html.unescape(plain_text).strip()
                 if plain_text:
                     await context.bot.send_message(
                         chat_id=user.id,
-                        text="⚠️ Не вдалося відобразити фото або кнопки. Текст публікації:\\n\\n" + plain_text,
+                        text="⚠️ Не вдалося відобразити фото або кнопки. Текст публікації:\n\n" + plain_text,
                         disable_web_page_preview=True
                     )
                 else:
