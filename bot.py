@@ -541,11 +541,24 @@ async def auto_detect_vacancy_location(request_id, chat_id=None, message_id=None
                                     rejected["outside_kyiv_region"] += 1
                                     continue
 
-                                provider_street = str(item.get("street") or "")
-                                if is_street_search and (
-                                    not provider_street or
-                                    address_norm(street_query) not in address_norm(provider_street)
-                                ):
+                                # Geoapify не завжди заповнює поле "street":
+                                # для тієї самої вулиці назва може бути в "name"
+                                # або на початку "formatted". Перевіряємо ці поля,
+                                # але вимагаємо повну нормалізовану назву вулиці.
+                                provider_street_fields = [
+                                    item.get("street"),
+                                    item.get("name"),
+                                    str(item.get("formatted") or "").split(",")[0]
+                                ]
+                                requested_street_norm = address_norm(street_query)
+                                street_matches = bool(
+                                    requested_street_norm and any(
+                                        requested_street_norm in address_norm(value)
+                                        for value in provider_street_fields
+                                        if value
+                                    )
+                                )
+                                if is_street_search and not street_matches:
                                     rejected["street_mismatch"] += 1
                                     continue
 
