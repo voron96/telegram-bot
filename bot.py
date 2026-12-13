@@ -3983,7 +3983,13 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             await query.answer("Надсилаю попередній перегляд…")
             await context.bot.send_message(
                 chat_id=user.id,
-                text=f"👁 ПЕРЕГЛЯД №{post_id}\n🗓 {when.strftime('%d.%m.%Y о %H:%M')}\n📍 Публікація піде в {destination}:"
+                text=(
+                    f"👁 ПЕРЕГЛЯД ЗАПЛАНОВАНОЇ ПУБЛІКАЦІЇ №{post_id}\n"
+                    f"🗓 Дата й час: {when.strftime('%d.%m.%Y о %H:%M')} (Київ)\n"
+                    f"📍 Місце публікації: {destination}\n\n"
+                    "👇 Нижче показано сам пост — із текстом, фото та кнопками, "
+                    "так, як його побачать у чаті."
+                )
             )
             await publish_post_draft(context.bot, user.id, json.loads(payload_json))
         except Exception as error:
