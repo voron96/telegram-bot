@@ -1589,10 +1589,11 @@ async function searchAddress() {
     const name = normalize(item.name || '');
     const labelFirst = normalize(String(item.label || '').split(',')[0]);
     const suburb = normalize(item.suburb || '');
-    const areaType = /(?:district|suburb|neighbou?rhood|quarter|borough|city_district)/iu.test(type);
+    const areaType = /(?:district|suburb|neighbou?rhood|quarter|borough|city_district|administrative)/iu.test(type);
     const exactName = name === wanted || labelFirst === wanted || suburb === wanted;
-    return areaType && exactName &&
-      !isMetro(item) && !isSettlement(item) && !isStreet(item) && !isPOI(item);
+    const clearlySettlement = /(?:city|town|village|municipality|hamlet|locality)/iu.test(type);
+    return areaType && exactName && !clearlySettlement &&
+      !isMetro(item) && !isStreet(item) && !isPOI(item);
   }
 
   function findArea(results) {
