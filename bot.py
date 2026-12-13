@@ -2719,6 +2719,9 @@ async def find_location_in_announcement(text):
         "будет", "будут", "потрібно", "нужно", "на завтра"
     }
 
+    # За замовчуванням немає непідтвердженої адреси з явною вулицею та номером.
+    explicit_street_house = False
+
     for line in lines:
         prepared = re.sub(
             r"^\s*(?:адрес(?:а)?|адреса роботи|локація|"
