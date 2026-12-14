@@ -5385,7 +5385,7 @@ def main():
 
     app.add_handler(
         MessageHandler(
-            filters.ChatType.PRIVATE & (filters.TEXT | filters.PHOTO | filters.Document.ALL | filters.VOICE | filters.VIDEO),
+            filters.ChatType.PRIVATE,
             cleanup_admin_private_message
         ),
         group=10
