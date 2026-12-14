@@ -4454,15 +4454,18 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 return
 
             buttons = []
-            lines = ["🗓 ЗАПЛАНОВАНІ ПУБЛІКАЦІЇ", ""]
-            for post_id, target_chat_id, scheduled_at in rows:
-                when = datetime.fromisoformat(scheduled_at).astimezone(KYIV_TZ)
+            lines = ["🗓 ЗАПЛАНОВАНІ ПУБЛІКАЦІЇ", "", "Натисни на публікацію, щоб переглянути її або скасувати."]
+            for number, (post_id, target_chat_id, scheduled_at) in enumerate(rows, start=1):
+                when = datetime.fromisoformat(scheduled_at)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=KYIV_TZ)
+                when = when.astimezone(KYIV_TZ)
                 destination = "чат" if target_chat_id == CHAT_ID else "канал"
-                lines.append(f"• {when.strftime('%d.%m.%Y о %H:%M')} — {destination}")
+                lines.append(f"• №{number} — {when.strftime('%d/%m о %H:%M')} — {destination}")
                 buttons.append([
                     InlineKeyboardButton(
-                        f"👁 Переглянути №{post_id}",
-                        callback_data=f"scheduled_posts:preview:{post_id}"
+                        f"📌 Публікація №{number} — {when.strftime('%d/%m о %H:%M')}",
+                        callback_data=f"scheduled_posts:item:{post_id}"
                     )
                 ])
 
@@ -4475,6 +4478,85 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
         except Exception as error:
             print("SCHEDULED POSTS LIST ERROR:", repr(error), flush=True)
             await query.answer("Не вдалося завантажити заплановані тексти.", show_alert=True)
+        return
+
+    if action.startswith("item:"):
+        try:
+            post_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                row = db.execute(
+                    "SELECT target_chat_id, scheduled_at FROM scheduled_posts WHERE id = ?",
+                    (post_id,)
+                ).fetchone()
+            if not row:
+                await query.answer("Цю публікацію вже скасовано або її немає в розкладі.", show_alert=True)
+                return
+            target_chat_id, scheduled_at = row
+            when = datetime.fromisoformat(scheduled_at)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=KYIV_TZ)
+            when = when.astimezone(KYIV_TZ)
+            destination = "чат" if target_chat_id == CHAT_ID else "канал"
+            await query.edit_message_text(
+                f"📌 ЗАПЛАНОВАНА ПУБЛІКАЦІЯ №{post_id}\n\n"
+                f"📅 Дата: {when.strftime('%d.%m.%Y')}\n"
+                f"🕒 Час: {when.strftime('%H:%M')} (Київ)\n"
+                f"📍 Місце: {destination}",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("👁 Переглянути пост", callback_data=f"scheduled_posts:preview:{post_id}")],
+                    [InlineKeyboardButton("❌ Скасувати публікацію", callback_data=f"scheduled_posts:cancel:{post_id}")],
+                    [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")]
+                ])
+            )
+            await query.answer()
+        except Exception as error:
+            print("SCHEDULED POST ITEM ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося відкрити публікацію.", show_alert=True)
+        return
+
+    if action.startswith("cancel:"):
+        try:
+            post_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                cursor = db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
+                deleted = cursor.rowcount
+            if not deleted:
+                await query.answer("Публікацію вже скасовано або її немає.", show_alert=True)
+                return
+
+            with sqlite3.connect(MAP_DB) as db:
+                rows = db.execute(
+                    "SELECT id, target_chat_id, scheduled_at FROM scheduled_posts ORDER BY scheduled_at"
+                ).fetchall()
+            if not rows:
+                await query.edit_message_text(
+                    "✅ Публікацію скасовано.\n\n🗓 Запланованих публікацій більше немає.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")]
+                    ])
+                )
+            else:
+                buttons = []
+                lines = ["✅ Публікацію скасовано.", "", "🗓 ЗАПЛАНОВАНІ ПУБЛІКАЦІЇ"]
+                for number, (item_id, target_chat_id, scheduled_at) in enumerate(rows, start=1):
+                    when = datetime.fromisoformat(scheduled_at)
+                    if when.tzinfo is None:
+                        when = when.replace(tzinfo=KYIV_TZ)
+                    when = when.astimezone(KYIV_TZ)
+                    destination = "чат" if target_chat_id == CHAT_ID else "канал"
+                    lines.append(f"• №{number} — {when.strftime('%d/%m о %H:%M')} — {destination}")
+                    buttons.append([
+                        InlineKeyboardButton(
+                            f"📌 Публікація №{number} — {when.strftime('%d/%m о %H:%M')}",
+                            callback_data=f"scheduled_posts:item:{item_id}"
+                        )
+                    ])
+                buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
+                await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
+            await query.answer("Публікацію скасовано.")
+        except Exception as error:
+            print("SCHEDULED POST CANCEL ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося скасувати публікацію.", show_alert=True)
         return
 
     if action.startswith("preview:"):
