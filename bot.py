@@ -1319,6 +1319,21 @@ def normalize_dictionary_text(value):
     return re.sub(r"\s+", " ", value).strip()
 
 
+def russian_dictionary_variant(value):
+    """Додатковий варіант російського написання для зіставлення з українським довідником."""
+    value = normalize_dictionary_text(value)
+    if not value or not re.search(
+        r"[ыэёъ]|ии$|(?:ая|яя|ого|его|ому|ему|ской|ская|ское|цкий|цкая|ный|ная|ное|ные)$",
+        value
+    ):
+        return ""
+    # Зберігаємо оригінальний варіант; це лише додатковий ключ пошуку.
+    translated = re.sub(r"ии$", "ії", value)
+    translated = translated.replace("ы", "и")
+    translated = translated.translate(str.maketrans({"и": "і", "э": "е", "ё": "йо", "ъ": ""}))
+    return normalize_dictionary_text(translated)
+
+
 def dictionary_name_variants(value):
     value = normalize_dictionary_text(value)
     variants = {value}
@@ -1338,6 +1353,13 @@ def dictionary_name_variants(value):
     for suffix in suffixes:
         if value.endswith(suffix):
             variants.add(value[:-len(suffix)].strip())
+
+    # Російське написання додаємо як альтернативний ключ, не замінюючи оригінал.
+    for variant in tuple(variants):
+        russian_variant = russian_dictionary_variant(variant)
+        if russian_variant:
+            variants.add(russian_variant)
+
     return {item for item in variants if item}
 
 
