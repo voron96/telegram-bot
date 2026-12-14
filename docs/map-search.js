@@ -148,6 +148,18 @@ async function searchAddress() {
       .replace(/\s+/g, ' ')
       .trim();
   }
+ 
+  // Додатковий варіант лише для очевидних російських написань вулиць.
+  // Початковий текст запиту не змінюємо.
+  function russianStreetVariant(value) {
+    let text = normalize(value);
+    if (!text || !/[ыэёъ]/u.test(text)) return '';
+    text = text.replace(/ы/g, 'і')
+      .replace(/э/g, 'е')
+      .replace(/ё/g, 'йо')
+      .replace(/ъ/g, '');
+    return normalize(text);
+  }
 
   // Очищуємо запит від зайвих слів,
   // але не видаляємо звичайні номери будинків.
@@ -1142,10 +1154,21 @@ async function searchAddress() {
         strategy: 'parallel_merge'
       });
 
-      const providerResults = await Promise.allSettled([
-        searchKyivBuildingDatabase(searchText),
-        searchGeoapify(searchText)
-      ]);
+      const russianVariant = russianStreetVariant(placeName);
+      const providerQueries = [searchText];
+      if (russianVariant && russianVariant !== normalize(placeName)) {
+        const houseSuffix = requestedHouse ? ' ' + requestedHouse : '';
+        providerQueries.push(russianVariant + houseSuffix + ', Київ');
+      }
+
+      const providerResults = await Promise.allSettled(
+        providerQueries.flatMap(function(query) {
+          return [
+            searchKyivBuildingDatabase(query),
+            searchGeoapify(query)
+          ];
+        })
+      );
 
       let kyivGisCount = 0;
       let geoapifyCount = 0;
@@ -1238,6 +1261,14 @@ async function searchAddress() {
   const wanted = normalize(requestedName);
 
   if (!found || !wanted) return false;
+
+  const foundRussianVariant = russianStreetVariant(found);
+  const wantedRussianVariant = russianStreetVariant(wanted);
+  if (
+    (foundRussianVariant && foundRussianVariant === wanted) ||
+    (wantedRussianVariant && found === wantedRussianVariant) ||
+    (foundRussianVariant && wantedRussianVariant && foundRussianVariant === wantedRussianVariant)
+  ) return true;
   if (found === wanted) return true;
 
   // Точний збіг окремого слова або фрази.
