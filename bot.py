@@ -3716,6 +3716,39 @@ async def delete_admin_input(message):
         pass
 
 
+def admin_home_text():
+    return (
+        "✅ Авторизація успішна!\n\n"
+        "Доступні команди:\n\n"
+        "/post — створити публікацію\n"
+        "/cancel — скасувати створення публікації\n"
+        "/publish — опублікувати оголошення в каналі\n"
+        "/chat_off — закрити групу для публікацій\n"
+        "/chat_on — відкрити групу для публікацій"
+    )
+
+
+def admin_home_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
+    ])
+
+
+async def admin_home_reply(message, context):
+    await admin_status_reply(
+        message, context, admin_home_text(),
+        reply_markup=admin_home_markup()
+    )
+
+
+async def admin_home_query(query, context):
+    if query.message:
+        context.user_data["admin_status_message_id"] = query.message.message_id
+    await safe_admin_query_edit(
+        query, admin_home_text(), reply_markup=admin_home_markup()
+    )
+
+
 async def admin_status_reply(message, context, text, **kwargs):
     """Оновлює одне службове повідомлення адміна замість засмічення приватного чату."""
     chat_id = message.chat_id
@@ -3825,20 +3858,7 @@ async def check_admin_password(update: Update, context: ContextTypes.DEFAULT_TYP
 
     admin_sessions.add(user.id)
 
-    await admin_status_reply(message, context,
-        (
-            "✅ Авторизація успішна!\n\n"
-            "Доступні команди:\n\n"
-            "/post — створити публікацію\n"
-            "/cancel — скасувати створення публікації\n"
-            "/publish — опублікувати оголошення в каналі\n"
-            "/chat_off — закрити групу для публікацій\n"
-            "/chat_on — відкрити групу для публікацій"
-        ),
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
-        ])
-    )
+    await admin_home_reply(message, context)
     
 # ================= АВТОРИЗАЦІЯ АДМІНІСТРАТОРА =================
 
@@ -3893,6 +3913,7 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context.user_data.pop("post_draft", None)
     await delete_admin_input(update.effective_message)
     await admin_status_reply(update.effective_message, context, "Створення публікації скасовано.")
+    await admin_home_reply(update.effective_message, context)
 
 
 async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4006,20 +4027,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                 f"📍 Місце: {destination}\n"
                 "Усі години — київські. Скасування доступне в запланованих публікаціях."
             )
-            await admin_status_reply(message, context,
-                (
-                    "✅ Авторизація успішна!\n\n"
-                    "Доступні команди:\n\n"
-                    "/post — створити публікацію\n"
-                    "/cancel — скасувати створення публікації\n"
-                    "/publish — опублікувати оголошення в каналі\n"
-                    "/chat_off — закрити групу для публікацій\n"
-                    "/chat_on — відкрити групу для публікацій"
-                ),
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
-                ])
-            )
+            await admin_home_reply(message, context)
         except Exception as error:
             print("MULTI-DATE SCHEDULE SAVE ERROR:", repr(error), flush=True)
             await admin_status_reply(message, context, "❌ Не вдалося зберегти розклад. Перевір помилку в логах.")
@@ -4718,21 +4726,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
                 f"📍 Місце: {destination}\\n"
                 "Усі години — за Києвом."
             )
-            await context.bot.send_message(
-                chat_id=user.id,
-                text=(
-                    "✅ Авторизація успішна!\\n\\n"
-                    "Доступні команди:\\n\\n"
-                    "/post — створити публікацію\\n"
-                    "/cancel — скасувати створення публікації\\n"
-                    "/publish — опублікувати оголошення в каналі\\n"
-                    "/chat_off — закрити групу для публікацій\\n"
-                    "/chat_on — відкрити групу для публікацій"
-                ),
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
-                ])
-            )
+            await admin_home_query(query, context)
             await query.answer("Розклад збережено.")
         except Exception as error:
             print("MULTI-DATE BUTTON SCHEDULE ERROR:", repr(error), flush=True)
@@ -4817,19 +4811,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         ):
             context.user_data.pop(key, None)
 
-        await safe_admin_query_edit(
-            query,
-            "✅ Повернення до головного меню адміністратора.\n\n"
-            "Доступні команди:\n\n"
-            "/post — створити публікацію\n"
-            "/cancel — скасувати створення публікації\n"
-            "/publish — опублікувати оголошення в каналі\n"
-            "/chat_off — закрити групу для публікацій\n"
-            "/chat_on — відкрити групу для публікацій",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
-            ])
-        )
+        await admin_home_query(query, context)
         await query.answer("Повернуто до головного меню. Текст публікації збережено.")
         return
     if action == "finish":
@@ -4844,21 +4826,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             "✅ Планування завершено. Адміністративна сесія залишається активною.\n\n"
             "Можеш одразу створити наступну публікацію командою /post."
         )
-        await context.bot.send_message(
-            chat_id=user.id,
-            text=(
-                "✅ Авторизація успішна!\n\n"
-                "Доступні команди:\n\n"
-                "/post — створити публікацію\n"
-                "/cancel — скасувати створення публікації\n"
-                "/publish — опублікувати оголошення в каналі\n"
-                "/chat_off — закрити групу для публікацій\n"
-                "/chat_on — відкрити групу для публікацій"
-            ),
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
-            ])
-        )
+        await admin_home_query(query, context)
         await query.answer()
         return
     await query.answer("Невідома дія.", show_alert=True)
