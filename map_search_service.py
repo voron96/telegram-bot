@@ -120,7 +120,7 @@ def map_russian_street_variant(value):
     if not value or not re.search(r"[ыэёъ]|ии$", value):
         return ""
     value = re.sub(r"ии$", "ії", value)
-    value = value.replace("ы", "і")
+    value = value.replace("ы", "і").replace("и", "і")
     value = value.replace("э", "е").replace("ё", "йо").replace("ъ", "")
     return map_norm(value)
 
