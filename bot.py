@@ -5,6 +5,7 @@ from telegram import (
     InlineKeyboardMarkup,
     WebAppInfo
 )
+from telegram.error import BadRequest, NetworkError
 from telegram.ext import (
     ApplicationBuilder,
     ExtBot,
@@ -3707,6 +3708,14 @@ OWNER_ID = int(os.getenv("MAP_ADMIN_USER_ID", "0"))
 
 # ================= АВТОРИЗАЦІЯ ЧЕРЕЗ TELEGRAM =================
 
+async def delete_admin_input(message):
+    """Видаляє повідомлення адміністратора після обробки, не зачіпаючи публікації."""
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+
 async def admin_status_reply(message, context, text, **kwargs):
     """Оновлює одне службове повідомлення адміна замість засмічення приватного чату."""
     chat_id = message.chat_id
@@ -3722,23 +3731,45 @@ async def admin_status_reply(message, context, text, **kwargs):
                 **kwargs
             )
             return
-        except Exception as error:
+        except BadRequest as error:
             if "Message is not modified" in str(error):
                 return
+            print("ADMIN STATUS EDIT ERROR:", repr(error), flush=True)
             try:
-                await context.bot.delete_message(
-                    chat_id=chat_id,
-                    message_id=previous_id
-                )
+                await context.bot.delete_message(chat_id=chat_id, message_id=previous_id)
             except Exception:
                 pass
+        except NetworkError as error:
+            print("ADMIN STATUS NETWORK ERROR:", repr(error), flush=True)
+            return
+        except Exception as error:
+            print("ADMIN STATUS EDIT ERROR:", repr(error), flush=True)
+            return
 
-    sent = await context.bot.send_message(
-        chat_id=chat_id,
-        text=text,
-        **kwargs
-    )
-    context.user_data["admin_status_message_id"] = sent.message_id
+    try:
+        sent = await context.bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            **kwargs
+        )
+        context.user_data["admin_status_message_id"] = sent.message_id
+    except NetworkError as error:
+        print("ADMIN STATUS SEND NETWORK ERROR:", repr(error), flush=True)
+    except Exception as error:
+        print("ADMIN STATUS SEND ERROR:", repr(error), flush=True)
+
+
+async def safe_admin_query_edit(query, text, **kwargs):
+    """Ігнорує повторне встановлення того самого тексту та тимчасові збої Telegram."""
+    try:
+        await query.edit_message_text(text, **kwargs)
+    except BadRequest as error:
+        if "Message is not modified" not in str(error):
+            print("ADMIN CALLBACK EDIT ERROR:", repr(error), flush=True)
+    except NetworkError as error:
+        print("ADMIN CALLBACK NETWORK ERROR:", repr(error), flush=True)
+
+
 
 
 async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3751,6 +3782,7 @@ async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     admin_sessions.discard(user.id)
     admin_password_wait.add(user.id)
+    await delete_admin_input(update.effective_message)
 
     await admin_status_reply(update.effective_message, context,
         "🔐 Введіть пароль адміністратора:"
@@ -3825,6 +3857,7 @@ async def rozmistyty(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     context.user_data["waiting_for_publication"] = True
     context.user_data.pop("post_draft", None)
+    await delete_admin_input(update.effective_message)
 
     await admin_status_reply(update.effective_message, context,
         "📝 КОНСТРУКТОР ПОСТІВ\n\n"
@@ -3858,6 +3891,7 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     context.user_data["waiting_for_publication"] = False
     context.user_data.pop("post_draft", None)
+    await delete_admin_input(update.effective_message)
     await admin_status_reply(update.effective_message, context, "Створення публікації скасовано.")
 
 
@@ -3872,6 +3906,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         or user.id not in admin_sessions
     ):
         return
+    await delete_admin_input(message)
 
     if context.user_data.get("waiting_for_multi_times"):
         value = (message.text or "").strip()
@@ -4483,7 +4518,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             context.user_data.get("post_selected_dates", []),
             context.user_data.get("post_multi_count")
         )
-        await query.edit_message_text(text_value, reply_markup=markup)
+        await safe_admin_query_edit(query, text_value, reply_markup=markup)
         await query.answer()
         return
     if action == "day":
@@ -4504,7 +4539,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             context.user_data["post_selected_dates"],
             context.user_data.get("post_multi_count")
         )
-        await query.edit_message_text(text_value, reply_markup=markup)
+        await safe_admin_query_edit(query, text_value, reply_markup=markup)
         await query.answer("Дату вибрано." if day_key in selected else "Вибір дати скасовано.")
         return
     if action == "multi_count":
@@ -4526,8 +4561,9 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for hour in range(24):
             clock = f"{hour:02d}:00"
             hour_buttons.append(InlineKeyboardButton(
-                ("🟦 " if clock in context.user_data["post_selected_hours"] else "") + clock,
-                callback_data=f"post_calendar:multi_time:{hour:02d}"
+                clock,
+                callback_data=f"post_calendar:multi_time:{hour:02d}",
+                api_kwargs={"style": "primary"} if clock in context.user_data["post_selected_hours"] else None
             ))
         keyboard = [hour_buttons[index:index + 4] for index in range(0, 24, 4)]
         keyboard.append([InlineKeyboardButton(
@@ -4538,7 +4574,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             "⬅️ Назад до календаря",
             callback_data="post_calendar:multi_back"
         )])
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             f"🕒 Обери {count} години публікацій на добу.\\n"
             f"Днів вибрано: {len(selected_dates)}.\\n"
             "Натисни потрібні години від 00:00 до 23:00, потім підтверди.",
@@ -4567,8 +4603,9 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for value in range(24):
             item = f"{value:02d}:00"
             row.append(InlineKeyboardButton(
-                ("🟦 " if item in selected_hours else "") + item,
-                callback_data=f"post_calendar:multi_time:{value:02d}"
+                item,
+                callback_data=f"post_calendar:multi_time:{value:02d}",
+                api_kwargs={"style": "primary"} if item in selected_hours else None
             ))
             if len(row) == 4:
                 keyboard.append(row)
@@ -4594,7 +4631,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             now_kyiv.year, now_kyiv.month,
             context.user_data.get("post_selected_dates", []), None
         )
-        await query.edit_message_text(text_value, reply_markup=markup)
+        await safe_admin_query_edit(query, text_value, reply_markup=markup)
         await query.answer()
         return
     if action == "multi_confirm":
@@ -4669,7 +4706,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
                 "waiting_for_week_times", "post_week_start", "post_week_count"
             ):
                 context.user_data.pop(key, None)
-            await query.edit_message_text(
+            await safe_admin_query_edit(query, 
                 f"✅ Розклад збережено!\\n"
                 f"📅 Дати: {dates_label}\\n"
                 f"📌 Публікацій на добу: {count} (усього {len(schedule_rows)})\\n"
@@ -4713,7 +4750,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             [InlineKeyboardButton("3 пости на добу", callback_data="post_calendar:week_count:3")],
             [InlineKeyboardButton("⬅️ Назад", callback_data=f"post_calendar:day:{day_key}")]
         ]
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             f"📆 Планування на 7 днів: {selected.strftime('%d.%m.%Y')} — "
             f"{(selected + timedelta(days=6)).strftime('%d.%m.%Y')}\n\n"
             "Скільки публікацій робити щодня?",
@@ -4732,7 +4769,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             return
         context.user_data["post_week_count"] = count
         context.user_data["waiting_for_week_times"] = True
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             f"🕒 Вкажи {count} час(и) публікацій щодня.\n"
             "Наприклад для двох постів: 10:00, 18:00\n"
             "Використовуй 24-годинний київський час. Часи розділяй комами."
@@ -4750,7 +4787,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             return
         context.user_data["post_schedule_date"] = day_key
         context.user_data["waiting_for_schedule_time"] = True
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             f"🕒 Введи час для {selected.strftime('%d.%m.%Y')} у форматі ГГ:ХХ, наприклад 14:00.\n"
             "Час перевіряється за часовим поясом Europe/Kyiv."
         )
@@ -4762,7 +4799,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         with sqlite3.connect(MAP_DB) as db:
             db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
         text_value, markup = build_post_day_view(day_key)
-        await query.edit_message_text(text_value, reply_markup=markup)
+        await safe_admin_query_edit(query, text_value, reply_markup=markup)
         await query.answer("Публікацію скасовано.")
         return
     if action == "cancel_tomorrow":
@@ -4783,7 +4820,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
                 db.executemany("DELETE FROM scheduled_posts WHERE id = ?", [(item,) for item in ids])
         now_kyiv = datetime.now(KYIV_TZ)
         text_value, markup = build_post_calendar(now_kyiv.year, now_kyiv.month)
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             text_value + f"\n\n✅ Скасовано публікацій на завтра: {len(ids)}.",
             reply_markup=markup
         )
@@ -4797,7 +4834,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             "post_week_start", "post_week_count"
         ):
             context.user_data.pop(key, None)
-        await query.edit_message_text(
+        await safe_admin_query_edit(query, 
             "✅ Планування завершено. Адміністративна сесія залишається активною.\n\n"
             "Можеш одразу створити наступну публікацію командою /post."
         )
@@ -4845,7 +4882,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 ).fetchall()
 
             if not rows:
-                await query.edit_message_text(
+                await safe_admin_query_edit(query, 
                     "🗓 Запланованих публікацій поки немає.",
                     reply_markup=InlineKeyboardMarkup([
                         [InlineKeyboardButton("↻ Оновити", callback_data="scheduled_posts:list")]
@@ -4871,7 +4908,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 ])
 
             buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
-            await query.edit_message_text(
+            await safe_admin_query_edit(query, 
                 "\n".join(lines),
                 reply_markup=InlineKeyboardMarkup(buttons)
             )
@@ -4898,7 +4935,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 when = when.replace(tzinfo=KYIV_TZ)
             when = when.astimezone(KYIV_TZ)
             destination = "чат" if target_chat_id == CHAT_ID else "канал"
-            await query.edit_message_text(
+            await safe_admin_query_edit(query, 
                 f"📌 ЗАПЛАНОВАНА ПУБЛІКАЦІЯ №{post_id}\n\n"
                 f"📅 Дата: {when.strftime('%d.%m.%Y')}\n"
                 f"🕒 Час: {when.strftime('%H:%M')} (Київ)\n"
@@ -4930,7 +4967,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                     "SELECT id, target_chat_id, scheduled_at FROM scheduled_posts ORDER BY scheduled_at"
                 ).fetchall()
             if not rows:
-                await query.edit_message_text(
+                await safe_admin_query_edit(query, 
                     "✅ Публікацію скасовано.\n\n🗓 Запланованих публікацій більше немає.",
                     reply_markup=InlineKeyboardMarkup([
                         [InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")]
@@ -4953,7 +4990,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                         )
                     ])
                 buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
-                await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
+                await safe_admin_query_edit(query, "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
             await query.answer("Публікацію скасовано.")
         except Exception as error:
             print("SCHEDULED POST CANCEL ERROR:", repr(error), flush=True)
