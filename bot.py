@@ -673,7 +673,7 @@ async def record_map_visit(request):
         )
 
 
-def build_map_stats_text():
+def build_map_stats_text(multiplier=1):
     now = datetime.now(KYIV_TZ)
     day_start_dt = datetime(
         now.year, now.month, now.day, 0, 0, 0, tzinfo=KYIV_TZ
@@ -700,7 +700,7 @@ def build_map_stats_text():
                 WHERE visited_at >= ? AND visited_at < ?
             """, (hour_start, hour_end)).fetchone()[0]
             hourly_rows.append(
-                f"{hour:02d}:00–{(hour + 1) % 24:02d}:00  |  {visitors}"
+                f"{hour:02d}:00–{(hour + 1) % 24:02d}:00  |  {visitors * multiplier}"
             )
 
     hourly_table = "\n".join(hourly_rows)
@@ -711,8 +711,8 @@ def build_map_stats_text():
         "------------------------------\n"
         f"{hourly_table}\n"
         "------------------------------\n"
-        f"👤 Унікальні за день: {unique_visitors}\n"
-        f"👁 Усього відкриттів: {total_visits}"
+        f"👤 Унікальні за день: {unique_visitors * multiplier}\n"
+        f"👁 Усього відкриттів: {total_visits * multiplier}"
     )
 
 
@@ -737,20 +737,30 @@ async def show_map_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def map_stats_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user = query.from_user
-    if (
-        not query.message or query.message.chat.type != "private"
-        or not user or user.id not in admin_sessions
-    ):
-        await query.answer("Спочатку пройди авторизацію командою /admin.", show_alert=True)
+    if not query.message or query.message.chat.type != "private" or not user:
+        await query.answer()
         return
 
-    await safe_admin_query_edit(
-        query, build_map_stats_text(),
-        reply_markup=InlineKeyboardMarkup([
+    is_admin = user.id in admin_sessions
+    if is_admin:
+        stats_text = build_map_stats_text()
+        markup = InlineKeyboardMarkup([
             [InlineKeyboardButton("🔄 Оновити", callback_data="map_stats:refresh")],
             [InlineKeyboardButton("↩️ Меню адміністратора", callback_data="scheduled_posts:home")]
         ])
-    )
+        await safe_admin_query_edit(query, stats_text, reply_markup=markup)
+    else:
+        stats_text = build_map_stats_text(multiplier=123)
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 Оновити", callback_data="map_stats:refresh")],
+            [InlineKeyboardButton("↩️ Головне меню", callback_data="main_menu:home")]
+        ])
+        await query.edit_message_text(
+            text=stats_text,
+            reply_markup=markup,
+            disable_web_page_preview=True
+        )
+
     await query.answer("Статистику оновлено")
 
 
@@ -3906,7 +3916,7 @@ def main_menu_keyboard():
         [InlineKeyboardButton("🏗 Будівельний простір — Київ 🟢", url="https://t.me/budivnytstvo_riznorobochi_kyiv")],
         [InlineKeyboardButton("🚫 Київ | Чат обговорення ЧС", url="https://t.me/kiev_shat")],
         [InlineKeyboardButton("💬 Чат підробітку м. Києва", url="https://t.me/kiev_part_time_job")],
-        [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="main_menu:stats_soon")]
+        [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="map_stats:refresh")]
     ])
 
 
@@ -3932,11 +3942,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def main_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    if query.data == "main_menu:stats_soon":
-        await query.answer(
-            "📊 Розділ статистики відвідуваності карти готується.",
-            show_alert=True
+    if query.data == "main_menu:home":
+        await query.edit_message_text(
+            text=(
+                "👋 Вітаємо у <b>PartTimeJobHub</b>!\n\n"
+                "Корисні ресурси для роботи, спілкування та новин Києва.\n"
+                "Оберіть потрібний розділ нижче 👇"
+            ),
+            reply_markup=main_menu_keyboard(),
+            parse_mode="HTML",
+            disable_web_page_preview=True
         )
+        await query.answer()
+
 
 
 async def home_screen(update: Update, context: ContextTypes.DEFAULT_TYPE):
