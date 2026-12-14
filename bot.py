@@ -4486,17 +4486,182 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             await query.answer("Спочатку створи публікацію через /post.", show_alert=True)
             return
         context.user_data["post_multi_count"] = count
-        context.user_data["waiting_for_multi_times"] = True
+        context.user_data["post_selected_hours"] = []
+        context.user_data["waiting_for_multi_times"] = False
+        hour_buttons = []
+        for hour in range(24):
+            clock = f"{hour:02d}:00"
+            hour_buttons.append(InlineKeyboardButton(
+                ("🔵 " if clock in context.user_data["post_selected_hours"] else "") + clock,
+                callback_data=f"post_calendar:multi_time:{hour:02d}"
+            ))
+        keyboard = [hour_buttons[index:index + 4] for index in range(0, 24, 4)]
+        keyboard.append([InlineKeyboardButton(
+            f"✅ Підтвердити ({len(context.user_data['post_selected_hours'])}/{count})",
+            callback_data="post_calendar:multi_confirm"
+        )])
+        keyboard.append([InlineKeyboardButton(
+            "⬅️ Назад до календаря",
+            callback_data="post_calendar:multi_back"
+        )])
         await query.edit_message_text(
-            f"🕒 Встановити години для {len(selected_dates)} вибраних днів.\\n"
-            f"Потрібно вказати {count} різні(х) час(и) на добу.\\n"
-            "Наприклад: 09:00, 14:00"
-            if count == 2 else
-            f"🕒 Встановити години для {len(selected_dates)} вибраних днів.\\n"
-            f"Вкажи {count} час(и) на добу у форматі ГГ:ХХ.\\n"
-            "Наприклад: 09:00"
+            f"🕒 Обери {count} години публікацій на добу.\\n"
+            f"Днів вибрано: {len(selected_dates)}.\\n"
+            "Натисни потрібні години від 00:00 до 23:00, потім підтверди.",
+            reply_markup=InlineKeyboardMarkup(keyboard)
         )
         await query.answer()
+        return
+    if action == "multi_time":
+        hour = int(parts[2])
+        if not 0 <= hour <= 23:
+            await query.answer("Неправильна година.", show_alert=True)
+            return
+        count = int(context.user_data.get("post_multi_count") or 0)
+        selected_hours = set(context.user_data.get("post_selected_hours", []))
+        clock = f"{hour:02d}:00"
+        if clock in selected_hours:
+            selected_hours.remove(clock)
+        elif len(selected_hours) < count:
+            selected_hours.add(clock)
+        else:
+            await query.answer(f"Можна вибрати лише {count} години.", show_alert=True)
+            return
+        context.user_data["post_selected_hours"] = sorted(selected_hours)
+        keyboard = []
+        row = []
+        for value in range(24):
+            item = f"{value:02d}:00"
+            row.append(InlineKeyboardButton(
+                ("🔵 " if item in selected_hours else "") + item,
+                callback_data=f"post_calendar:multi_time:{value:02d}"
+            ))
+            if len(row) == 4:
+                keyboard.append(row)
+                row = []
+        if row:
+            keyboard.append(row)
+        keyboard.append([InlineKeyboardButton(
+            f"✅ Підтвердити ({len(selected_hours)}/{count})",
+            callback_data="post_calendar:multi_confirm"
+        )])
+        keyboard.append([InlineKeyboardButton(
+            "⬅️ Назад до календаря",
+            callback_data="post_calendar:multi_back"
+        )])
+        await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(keyboard))
+        await query.answer(f"{clock}: " + ("вибрано" if clock in selected_hours else "скасовано"))
+        return
+    if action == "multi_back":
+        context.user_data.pop("post_selected_hours", None)
+        context.user_data.pop("post_multi_count", None)
+        now_kyiv = datetime.now(KYIV_TZ)
+        text_value, markup = build_post_calendar(
+            now_kyiv.year, now_kyiv.month,
+            context.user_data.get("post_selected_dates", []), None
+        )
+        await query.edit_message_text(text_value, reply_markup=markup)
+        await query.answer()
+        return
+    if action == "multi_confirm":
+        count = int(context.user_data.get("post_multi_count") or 0)
+        selected_hours = sorted(set(context.user_data.get("post_selected_hours", [])))
+        selected_dates = sorted(set(context.user_data.get("post_selected_dates", [])))
+        target_chat_id = context.user_data.get("post_target_chat_id")
+        draft = context.user_data.get("post_draft")
+        if count not in (1, 2, 3) or len(selected_hours) != count:
+            await query.answer(f"Вибери рівно {count} години.", show_alert=True)
+            return
+        if not selected_dates or not target_chat_id or not draft:
+            await query.answer("Не знайдено дати або чернетку публікації.", show_alert=True)
+            return
+
+        now_kyiv = datetime.now(KYIV_TZ)
+        schedule_rows = []
+        for day_key in selected_dates:
+            for clock in selected_hours:
+                scheduled_at = datetime.strptime(
+                    day_key + " " + clock, "%Y-%m-%d %H:%M"
+                ).replace(tzinfo=KYIV_TZ)
+                if scheduled_at <= now_kyiv:
+                    await query.answer(
+                        f"Час {clock} на {datetime.strptime(day_key, '%Y-%m-%d').strftime('%d.%m')} уже минув.",
+                        show_alert=True
+                    )
+                    return
+                schedule_rows.append((
+                    target_chat_id, scheduled_at.isoformat(),
+                    json.dumps(draft, ensure_ascii=False), now_kyiv.isoformat()
+                ))
+        try:
+            with sqlite3.connect(MAP_DB) as db:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS scheduled_posts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        target_chat_id INTEGER NOT NULL,
+                        scheduled_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                """)
+                conflicts = [
+                    scheduled_iso for target_id, scheduled_iso, _, _ in schedule_rows
+                    if db.execute(
+                        "SELECT 1 FROM scheduled_posts WHERE target_chat_id = ? AND scheduled_at = ? LIMIT 1",
+                        (target_id, scheduled_iso)
+                    ).fetchone()
+                ]
+                if conflicts:
+                    first = datetime.fromisoformat(conflicts[0]).astimezone(KYIV_TZ)
+                    await query.answer(
+                        f"На {first.strftime('%d.%m о %H:%M')} уже є публікація. Нічого не додано.",
+                        show_alert=True
+                    )
+                    return
+                db.executemany(
+                    "INSERT INTO scheduled_posts (target_chat_id, scheduled_at, payload_json, created_at) VALUES (?, ?, ?, ?)",
+                    schedule_rows
+                )
+
+            destination = "чат" if target_chat_id == CHAT_ID else "канал"
+            dates_label = ", ".join(
+                datetime.strptime(item, "%Y-%m-%d").strftime("%d.%m")
+                for item in selected_dates
+            )
+            for key in (
+                "post_draft", "post_target_chat_id", "post_selected_dates",
+                "post_multi_count", "post_selected_hours", "waiting_for_multi_times",
+                "post_schedule_date", "waiting_for_schedule_time",
+                "waiting_for_week_times", "post_week_start", "post_week_count"
+            ):
+                context.user_data.pop(key, None)
+            await query.edit_message_text(
+                f"✅ Розклад збережено!\\n"
+                f"📅 Дати: {dates_label}\\n"
+                f"📌 Публікацій на добу: {count} (усього {len(schedule_rows)})\\n"
+                f"🕒 Години: {', '.join(selected_hours)}\\n"
+                f"📍 Місце: {destination}\\n"
+                "Усі години — за Києвом."
+            )
+            await context.bot.send_message(
+                chat_id=user.id,
+                text=(
+                    "✅ Авторизація успішна!\\n\\n"
+                    "Доступні команди:\\n\\n"
+                    "/post — створити публікацію\\n"
+                    "/cancel — скасувати створення публікації\\n"
+                    "/publish — опублікувати оголошення в каналі\\n"
+                    "/chat_off — закрити групу для публікацій\\n"
+                    "/chat_on — відкрити групу для публікацій"
+                ),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
+                ])
+            )
+            await query.answer("Розклад збережено.")
+        except Exception as error:
+            print("MULTI-DATE BUTTON SCHEDULE ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося зберегти розклад.", show_alert=True)
         return
     if action == "week":
         day_key = parts[2]
