@@ -2574,7 +2574,7 @@ async def send_daily_message(bot):
     "👋 <b>Вітаємо у PartTimeJobHub!</b>\n\n"
 
     '📋 Перед публікацією оголошення ознайомтеся з '
-        [InlineKeyboardButton("PartTimeJobHub - Київ🟢", url="https://t.me/kiev_part_time_job")],
+    '<a href="https://telegram.me/kiev_part_time_job/68858"><b>правилами ↗️</b></a> '
     'та дотримуйтесь їх 🫡\n\n'
 
     "⚠️ За порушення правил бот або адміністрація можуть обмежити можливість "
@@ -3915,7 +3915,7 @@ def main_menu_keyboard():
         [InlineKeyboardButton("🌐 Сайт у Google — rab.kiev.ua", url="https://rab.kiev.ua")],
         [InlineKeyboardButton("🏗 Будівельний простір — Київ 🟢", url="https://t.me/budivnytstvo_riznorobochi_kyiv")],
         [InlineKeyboardButton("🚫 Київ | Чат обговорення ЧС", url="https://t.me/kiev_shat")],
-        [InlineKeyboardButton("💬 Чат підробітку м. Києва", url="https://t.me/kiev_part_time_job")],
+        [InlineKeyboardButton("PartTimeJobHub - Київ🟢", url="https://t.me/kiev_part_time_job")],
         [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="map_stats:refresh")]
     ])
 
