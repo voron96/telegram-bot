@@ -3845,15 +3845,16 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     if context.user_data.get("waiting_for_multi_times"):
         value = (message.text or "").strip()
         count = int(context.user_data.get("post_multi_count") or 0)
-        times = [part.strip() for part in re.split(r"[,;\\s]+", value) if part.strip()]
+        times = re.findall(r"(?:[01]?\d|2[0-3]):[0-5]\d", value)
+        remainder = re.sub(r"(?:[01]?\d|2[0-3]):[0-5]\d", "", value)
+        if re.sub(r"[,;\s-]", "", remainder):
+            await message.reply_text("Розділяй години комою, дефісом або пробілом. Наприклад: 09:00 - 14:00.")
+            return
         if count not in (1, 2, 3) or len(times) != count:
             await message.reply_text(
-                f"Введи рівно {count} час(и) через кому. Наприклад: "
-                + ("09:00, 14:00" if count == 2 else "09:00")
+                f"Введи рівно {count} час(и). Наприклад: "
+                + ("09:00 - 14:00" if count == 2 else "09:00")
             )
-            return
-        if any(not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", item) for item in times):
-            await message.reply_text("Неправильний формат часу. Приклад: 09:00, 14:00.")
             return
         if len(set(times)) != len(times):
             await message.reply_text("Часи мають бути різними.")
@@ -3923,31 +3924,31 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                 datetime.strptime(item, "%Y-%m-%d").strftime("%d.%m")
                 for item in selected_dates
             )
-            context.user_data["waiting_for_multi_times"] = False
             for key in (
-                "post_draft", "post_target_chat_id", "post_selected_dates",
-                "post_multi_count", "post_schedule_date", "waiting_for_schedule_time",
-                "waiting_for_week_times", "post_week_start", "post_week_count"
+                "waiting_for_multi_times", "post_draft", "post_target_chat_id",
+                "post_selected_dates", "post_multi_count", "post_schedule_date",
+                "waiting_for_schedule_time", "waiting_for_week_times",
+                "post_week_start", "post_week_count"
             ):
                 context.user_data.pop(key, None)
 
             await message.reply_text(
-                f"✅ Розклад збережено!\\n"
-                f"📅 Дати: {dates_label}\\n"
-                f"📌 Публікацій на добу: {count} (усього {len(schedule_rows)})\\n"
-                f"🕒 Години: {', '.join(times)}\\n"
-                f"📍 Місце: {destination}\\n"
-                "Усі години — київські. Кожен пост можна скасувати в запланованих публікаціях."
+                f"✅ Розклад збережено!\n"
+                f"📅 Дати: {dates_label}\n"
+                f"📌 Публікацій на добу: {count} (усього {len(schedule_rows)})\n"
+                f"🕒 Години: {' - '.join(times)}\n"
+                f"📍 Місце: {destination}\n"
+                "Усі години — київські. Скасування доступне в запланованих публікаціях."
             )
             await context.bot.send_message(
                 chat_id=user.id,
                 text=(
-                    "✅ Авторизація успішна!\\n\\n"
-                    "Доступні команди:\\n\\n"
-                    "/post — створити публікацію\\n"
-                    "/cancel — скасувати створення публікації\\n"
-                    "/publish — опублікувати оголошення в каналі\\n"
-                    "/chat_off — закрити групу для публікацій\\n"
+                    "✅ Авторизація успішна!\n\n"
+                    "Доступні команди:\n\n"
+                    "/post — створити публікацію\n"
+                    "/cancel — скасувати створення публікації\n"
+                    "/publish — опублікувати оголошення в каналі\n"
+                    "/chat_off — закрити групу для публікацій\n"
                     "/chat_on — відкрити групу для публікацій"
                 ),
                 reply_markup=InlineKeyboardMarkup([
@@ -3956,7 +3957,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
         except Exception as error:
             print("MULTI-DATE SCHEDULE SAVE ERROR:", repr(error), flush=True)
-            await message.reply_text("❌ Не вдалося зберегти розклад. Перевір помилку в логах; дублікати не створювалися.")
+            await message.reply_text("❌ Не вдалося зберегти розклад. Перевір помилку в логах.")
         return
 
     if context.user_data.get("waiting_for_week_times"):
