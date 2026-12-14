@@ -3707,6 +3707,39 @@ OWNER_ID = int(os.getenv("MAP_ADMIN_USER_ID", "0"))
 
 # ================= АВТОРИЗАЦІЯ ЧЕРЕЗ TELEGRAM =================
 
+async def admin_status_reply(message, context, text, **kwargs):
+    """Оновлює одне службове повідомлення адміна замість засмічення приватного чату."""
+    chat_id = message.chat_id
+    previous_id = context.user_data.get("admin_status_message_id")
+
+    if previous_id:
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=previous_id,
+                text=text,
+                **kwargs
+            )
+            return
+        except Exception as error:
+            if "Message is not modified" in str(error):
+                return
+            try:
+                await context.bot.delete_message(
+                    chat_id=chat_id,
+                    message_id=previous_id
+                )
+            except Exception:
+                pass
+
+    sent = await context.bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        **kwargs
+    )
+    context.user_data["admin_status_message_id"] = sent.message_id
+
+
 async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
         return
@@ -3718,7 +3751,7 @@ async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     admin_sessions.discard(user.id)
     admin_password_wait.add(user.id)
 
-    await update.effective_message.reply_text(
+    await admin_status_reply(update.effective_message, context,
         "🔐 Введіть пароль адміністратора:"
     )
 
@@ -3746,24 +3779,21 @@ async def check_admin_password(update: Update, context: ContextTypes.DEFAULT_TYP
     saved_password = os.getenv("MAP_ADMIN_PASSWORD", "")
 
     if not saved_password:
-        await context.bot.send_message(
-            chat_id=user.id,
-            text="❌ Пароль адміністратора не налаштований у Railway."
+        await admin_status_reply(message, context,
+            "❌ Пароль адміністратора не налаштований у Railway."
         )
         return
 
     if not hmac.compare_digest(entered_password, saved_password):
-        await context.bot.send_message(
-            chat_id=user.id,
-            text="❌ Неправильний пароль. Напишіть /admin для повторної спроби."
+        await admin_status_reply(message, context,
+            "❌ Неправильний пароль. Напишіть /admin для повторної спроби."
         )
         return
 
     admin_sessions.add(user.id)
 
-    await context.bot.send_message(
-        chat_id=user.id,
-        text=(
+    await admin_status_reply(message, context,
+        (
             "✅ Авторизація успішна!\n\n"
             "Доступні команди:\n\n"
             "/post — створити публікацію\n"
@@ -3795,7 +3825,7 @@ async def rozmistyty(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["waiting_for_publication"] = True
     context.user_data.pop("post_draft", None)
 
-    await update.effective_message.reply_text(
+    await admin_status_reply(update.effective_message, context,
         "📝 КОНСТРУКТОР ПОСТІВ\n\n"
         "Надішли текст або фото з підписом. Команди додавай прямо в текст.\n\n"
         "КОМАНДИ (натисни на команду, щоб скопіювати):\n"
@@ -3827,7 +3857,7 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     context.user_data["waiting_for_publication"] = False
     context.user_data.pop("post_draft", None)
-    await update.effective_message.reply_text("Створення публікації скасовано.")
+    await admin_status_reply(update.effective_message, context, "Створення публікації скасовано.")
 
 
 async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3848,16 +3878,16 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         times = re.findall(r"(?:[01]?\d|2[0-3]):[0-5]\d", value)
         remainder = re.sub(r"(?:[01]?\d|2[0-3]):[0-5]\d", "", value)
         if re.sub(r"[,;\s-]", "", remainder):
-            await message.reply_text("Розділяй години комою, дефісом або пробілом. Наприклад: 09:00 - 14:00.")
+            await admin_status_reply(message, context, "Розділяй години комою, дефісом або пробілом. Наприклад: 09:00 - 14:00.")
             return
         if count not in (1, 2, 3) or len(times) != count:
-            await message.reply_text(
+            await admin_status_reply(message, context, 
                 f"Введи рівно {count} час(и). Наприклад: "
                 + ("09:00 - 14:00" if count == 2 else "09:00")
             )
             return
         if len(set(times)) != len(times):
-            await message.reply_text("Часи мають бути різними.")
+            await admin_status_reply(message, context, "Часи мають бути різними.")
             return
 
         target_chat_id = context.user_data.get("post_target_chat_id")
@@ -3865,7 +3895,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         selected_dates = sorted(set(context.user_data.get("post_selected_dates", [])))
         if not target_chat_id or not draft or not selected_dates:
             context.user_data["waiting_for_multi_times"] = False
-            await message.reply_text("Не знайдено чернетку або вибрані дати. Почни з /post.")
+            await admin_status_reply(message, context, "Не знайдено чернетку або вибрані дати. Почни з /post.")
             return
 
         now_kyiv = datetime.now(KYIV_TZ)
@@ -3878,7 +3908,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                         day_key + " " + clock, "%Y-%m-%d %H:%M"
                     ).replace(tzinfo=KYIV_TZ)
                     if scheduled_at <= now_kyiv:
-                        await message.reply_text(
+                        await admin_status_reply(message, context, 
                             f"❌ {selected_date.strftime('%d.%m.%Y')} о {clock} — цей час уже минув. "
                             "Зміни години або прибери цю дату з календаря."
                         )
@@ -3909,7 +3939,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                         conflicts.append(scheduled_iso)
                 if conflicts:
                     first = datetime.fromisoformat(conflicts[0]).astimezone(KYIV_TZ)
-                    await message.reply_text(
+                    await admin_status_reply(message, context, 
                         f"❌ На {first.strftime('%d.%m.%Y о %H:%M')} у цьому місці вже є публікація. "
                         "Нічого не додано. Зміни години або скасуй конфліктну публікацію."
                     )
@@ -3932,7 +3962,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             ):
                 context.user_data.pop(key, None)
 
-            await message.reply_text(
+            await admin_status_reply(message, context, 
                 f"✅ Розклад збережено!\n"
                 f"📅 Дати: {dates_label}\n"
                 f"📌 Публікацій на добу: {count} (усього {len(schedule_rows)})\n"
@@ -3940,9 +3970,8 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                 f"📍 Місце: {destination}\n"
                 "Усі години — київські. Скасування доступне в запланованих публікаціях."
             )
-            await context.bot.send_message(
-                chat_id=user.id,
-                text=(
+            await admin_status_reply(message, context,
+                (
                     "✅ Авторизація успішна!\n\n"
                     "Доступні команди:\n\n"
                     "/post — створити публікацію\n"
@@ -3957,7 +3986,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
         except Exception as error:
             print("MULTI-DATE SCHEDULE SAVE ERROR:", repr(error), flush=True)
-            await message.reply_text("❌ Не вдалося зберегти розклад. Перевір помилку в логах.")
+            await admin_status_reply(message, context, "❌ Не вдалося зберегти розклад. Перевір помилку в логах.")
         return
 
     if context.user_data.get("waiting_for_week_times"):
@@ -3965,16 +3994,16 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         count = int(context.user_data.get("post_week_count") or 0)
         times = [part.strip() for part in re.split(r"[,;\s]+", value) if part.strip()]
         if count not in (1, 2, 3) or len(times) != count:
-            await message.reply_text(
+            await admin_status_reply(message, context, 
                 f"Введи рівно {count} час(и) через кому. Наприклад: "
                 + ("10:00, 18:00" if count == 2 else "10:00")
             )
             return
         if any(not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", item) for item in times):
-            await message.reply_text("Неправильний формат. Приклад: 10:00, 18:00.")
+            await admin_status_reply(message, context, "Неправильний формат. Приклад: 10:00, 18:00.")
             return
         if len(set(times)) != len(times):
-            await message.reply_text("Часи мають бути різними. Наприклад: 10:00, 18:00.")
+            await admin_status_reply(message, context, "Часи мають бути різними. Наприклад: 10:00, 18:00.")
             return
 
         target_chat_id = context.user_data.get("post_target_chat_id")
@@ -3982,7 +4011,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         week_start = context.user_data.get("post_week_start")
         if not target_chat_id or not draft or not week_start:
             context.user_data["waiting_for_week_times"] = False
-            await message.reply_text("Чернетку або початкову дату не знайдено. Почни заново командою /post.")
+            await admin_status_reply(message, context, "Чернетку або початкову дату не знайдено. Почни заново командою /post.")
             return
 
         try:
@@ -3996,7 +4025,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                         current_date.isoformat() + " " + clock, "%Y-%m-%d %H:%M"
                     ).replace(tzinfo=KYIV_TZ)
                     if scheduled_at <= now_kyiv:
-                        await message.reply_text(
+                        await admin_status_reply(message, context, 
                             f"❌ Час {current_date.strftime('%d.%m')} о {clock} уже минув. "
                             "Вибери інші години або початкову дату."
                         )
@@ -4027,7 +4056,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                         conflicts.append(scheduled_iso)
                 if conflicts:
                     first_conflict = datetime.fromisoformat(conflicts[0]).astimezone(KYIV_TZ)
-                    await message.reply_text(
+                    await admin_status_reply(message, context, 
                         f"❌ На {first_conflict.strftime('%d.%m.%Y о %H:%M')} у цьому місці "
                         "вже є публікація. Скасуй її або вибери інший час."
                     )
@@ -4042,7 +4071,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop("post_week_count", None)
             destination = "чат" if target_chat_id == CHAT_ID else "канал"
             end_date = start_date + timedelta(days=6)
-            await message.reply_text(
+            await admin_status_reply(message, context, 
                 f"✅ Тижневий розклад збережено!\n"
                 f"📅 {start_date.strftime('%d.%m.%Y')} — {end_date.strftime('%d.%m.%Y')}\n"
                 f"📌 {count} пости(ів) щодня, разом {len(schedule_rows)} публікацій\n"
@@ -4051,16 +4080,16 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                 "Усі години — за Києвом. Кожну публікацію можна скасувати в календарі."
             )
             calendar_text, calendar_markup = build_post_calendar(end_date.year, end_date.month)
-            await context.bot.send_message(chat_id=user.id, text=calendar_text, reply_markup=calendar_markup)
+            await admin_status_reply(message, context, calendar_text, reply_markup=calendar_markup)
         except Exception as error:
             print("WEEK SCHEDULE SAVE ERROR:", repr(error), flush=True)
-            await message.reply_text("❌ Не вдалося зберегти тижневий розклад. Нічого не було підтверджено.")
+            await admin_status_reply(message, context, "❌ Не вдалося зберегти тижневий розклад. Нічого не було підтверджено.")
         return
 
     if context.user_data.get("waiting_for_schedule_time"):
         value = (message.text or "").strip()
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
-            await message.reply_text("Введи час у форматі ГГ:ХХ, наприклад 14:00.")
+            await admin_status_reply(message, context, "Введи час у форматі ГГ:ХХ, наприклад 14:00.")
             return
 
         target_chat_id = context.user_data.get("post_target_chat_id")
@@ -4068,7 +4097,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         selected_date = context.user_data.get("post_schedule_date")
         if not target_chat_id or not draft or not selected_date:
             context.user_data["waiting_for_schedule_time"] = False
-            await message.reply_text("Чернетку або дату не знайдено. Почни створення заново командою /post.")
+            await admin_status_reply(message, context, "Чернетку або дату не знайдено. Почни створення заново командою /post.")
             return
 
         try:
@@ -4077,7 +4106,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             ).replace(tzinfo=KYIV_TZ)
             now_kyiv = datetime.now(KYIV_TZ)
             if scheduled_at <= now_kyiv:
-                await message.reply_text("❌ Цей час уже минув. Вибери майбутній час за Києвом.")
+                await admin_status_reply(message, context, "❌ Цей час уже минув. Вибери майбутній час за Києвом.")
                 return
 
             with sqlite3.connect(MAP_DB) as db:
@@ -4098,16 +4127,14 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data["waiting_for_schedule_time"] = False
             context.user_data.pop("post_schedule_date", None)
             destination = "чат" if target_chat_id == CHAT_ID else "канал"
-            await message.reply_text(
+            await admin_status_reply(message, context, 
                 f"✅ Заплановано на {scheduled_at.strftime('%d.%m.%Y о %H:%M')} за київським часом у {destination}. Можеш вибрати ще один день у календарі."
             )
             calendar_text, calendar_markup = build_post_calendar(scheduled_at.year, scheduled_at.month)
-            await context.bot.send_message(
-                chat_id=user.id, text=calendar_text, reply_markup=calendar_markup
-            )
+            await admin_status_reply(message, context, calendar_text, reply_markup=calendar_markup)
         except Exception as error:
             print("SCHEDULE POST SAVE ERROR:", repr(error), flush=True)
-            await message.reply_text("❌ Не вдалося зберегти розклад публікації.")
+            await admin_status_reply(message, context, "❌ Не вдалося зберегти розклад публікації.")
         return
 
     if not context.user_data.get("waiting_for_publication"):
@@ -4117,11 +4144,11 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     photo_file_id = message.photo[-1].file_id if message.photo else None
 
     if not raw_text and not photo_file_id:
-        await message.reply_text("Надішли текст або фотографію з підписом.")
+        await admin_status_reply(message, context, "Надішли текст або фотографію з підписом.")
         return
 
     if len(raw_text) > (1024 if photo_file_id else 4096):
-        await message.reply_text(
+        await admin_status_reply(message, context, 
             "❌ Текст задовгий. Максимум: 1024 символи для підпису фото або 4096 для текстового поста."
         )
         return
@@ -4183,7 +4210,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     final_text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", final_text)
 
     if not re.sub(r"<[^>]+>", "", final_text).strip() and not photo_file_id:
-        await message.reply_text("❌ Додай текст публікації.")
+        await admin_status_reply(message, context, "❌ Додай текст публікації.")
         return
 
     keyboard = InlineKeyboardMarkup([[button] for button in buttons]) if buttons else None
@@ -4202,7 +4229,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     ])
 
     context.user_data["waiting_for_publication"] = False
-    await message.reply_text(
+    await admin_status_reply(message, context, 
         "👀 Чернетку підготовлено. Перевір текст і вибери місце публікації:",
         reply_markup=choose_keyboard
     )
@@ -4492,7 +4519,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for hour in range(24):
             clock = f"{hour:02d}:00"
             hour_buttons.append(InlineKeyboardButton(
-                ("🔵 " if clock in context.user_data["post_selected_hours"] else "") + clock,
+                ("🟦 " if clock in context.user_data["post_selected_hours"] else "") + clock,
                 callback_data=f"post_calendar:multi_time:{hour:02d}"
             ))
         keyboard = [hour_buttons[index:index + 4] for index in range(0, 24, 4)]
@@ -4533,7 +4560,7 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for value in range(24):
             item = f"{value:02d}:00"
             row.append(InlineKeyboardButton(
-                ("🔵 " if item in selected_hours else "") + item,
+                ("🟦 " if item in selected_hours else "") + item,
                 callback_data=f"post_calendar:multi_time:{value:02d}"
             ))
             if len(row) == 4:
