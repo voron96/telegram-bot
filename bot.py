@@ -3845,14 +3845,14 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     if context.user_data.get("waiting_for_week_times"):
         value = (message.text or "").strip()
         count = int(context.user_data.get("post_week_count") or 0)
-        times = [part.strip() for part in re.split(r"[,;\\s]+", value) if part.strip()]
+        times = [part.strip() for part in re.split(r"[,;\s]+", value) if part.strip()]
         if count not in (1, 2, 3) or len(times) != count:
             await message.reply_text(
                 f"Введи рівно {count} час(и) через кому. Наприклад: "
                 + ("10:00, 18:00" if count == 2 else "10:00")
             )
             return
-        if any(not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", item) for item in times):
+        if any(not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", item) for item in times):
             await message.reply_text("Неправильний формат. Приклад: 10:00, 18:00.")
             return
         if len(set(times)) != len(times):
