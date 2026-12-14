@@ -181,6 +181,27 @@ def init_map_db():
         """)
 
         db.execute("""
+            CREATE TABLE IF NOT EXISTS scheduled_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target_chat_id INTEGER NOT NULL,
+                scheduled_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                geo_address TEXT,
+                geo_latitude REAL,
+                geo_longitude REAL,
+                geo_label TEXT,
+                geo_user_id INTEGER
+            )
+        """)
+        scheduled_columns = [row[1] for row in db.execute("PRAGMA table_info(scheduled_posts)").fetchall()]
+        for column, sql_type in (("geo_address", "TEXT"), ("geo_latitude", "REAL"),
+                                 ("geo_longitude", "REAL"), ("geo_label", "TEXT"),
+                                 ("geo_user_id", "INTEGER")):
+            if column not in scheduled_columns:
+                db.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {column} {sql_type}")
+
+        db.execute("""
             CREATE TABLE IF NOT EXISTS chat_permissions (
                 chat_id INTEGER PRIMARY KEY,
                 permissions_json TEXT NOT NULL
@@ -4085,6 +4106,57 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         or user.id not in admin_sessions
     ):
         return
+    if context.user_data.get("scheduled_geo_waiting"):
+        address = (message.text or "").strip()
+        if not address:
+            await admin_status_reply(message, context, "Надішли адресу звичайним текстом.")
+            return
+        series_created_at = context.user_data.get("scheduled_geo_waiting")
+        post_id = context.user_data.get("scheduled_geo_post_id")
+        request_id = "schedgeo_" + secrets.token_urlsafe(10)
+        now = datetime.utcnow()
+        try:
+            with sqlite3.connect(MAP_DB) as db:
+                db.execute("""
+                    INSERT INTO pending_map_requests
+                    (request_id, user_id, chat_id, message_id, text, expires_at,
+                     button_message_id, message_timestamp, search_address)
+                    VALUES (?, ?, ?, 0, ?, ?, NULL, ?, ?)
+                """, (request_id, user.id, CHAT_ID, address,
+                      (now + timedelta(minutes=10)).isoformat(), now.timestamp(), address))
+            await admin_status_reply(message, context, "🔎 Шукаю адресу на карті…")
+            await resolve_pending_vacancy(request_id, address, CHAT_ID, 0)
+            with sqlite3.connect(MAP_DB) as db:
+                found = db.execute(
+                    "SELECT latitude, longitude, label FROM pending_map_requests WHERE request_id = ?",
+                    (request_id,)
+                ).fetchone()
+                if found and found[0] is not None and found[1] is not None:
+                    db.execute("""
+                        UPDATE scheduled_posts
+                        SET geo_address = ?, geo_latitude = ?, geo_longitude = ?,
+                            geo_label = ?, geo_user_id = ?
+                        WHERE created_at = ?
+                    """, (address, found[0], found[1], found[2] or address, user.id, series_created_at))
+                    changed = db.execute("SELECT changes()").fetchone()[0]
+                else:
+                    changed = 0
+                db.execute("DELETE FROM pending_map_requests WHERE request_id = ?", (request_id,))
+            context.user_data.pop("scheduled_geo_waiting", None)
+            context.user_data.pop("scheduled_geo_post_id", None)
+            if changed:
+                await admin_status_reply(message, context,
+                    f"✅ Адресу знайдено: {found[2] or address}\nЗастосовано до {changed} запланованих публікацій цієї папки. Для зміни або видалення відкрий будь-яку публікацію з цієї папки.")
+            else:
+                await admin_status_reply(message, context,
+                    "❌ Не вдалося знайти точні координати цієї адреси. Геолокацію не встановлено, кнопка карти не додаватиметься.")
+        except Exception as error:
+            print("SCHEDULED GEO SEARCH ERROR:", repr(error), flush=True)
+            context.user_data.pop("scheduled_geo_waiting", None)
+            context.user_data.pop("scheduled_geo_post_id", None)
+            await admin_status_reply(message, context, "❌ Помилка пошуку адреси. Геолокацію не змінено.")
+        return
+
     await delete_admin_input(message)
 
     if context.user_data.get("waiting_for_multi_times"):
@@ -4562,7 +4634,12 @@ def build_post_calendar(year, month, selected_dates=None, selected_count=None):
                 target_chat_id INTEGER NOT NULL,
                 scheduled_at TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                geo_address TEXT,
+                geo_latitude REAL,
+                geo_longitude REAL,
+                geo_label TEXT,
+                geo_user_id INTEGER
             )
         """)
         rows = db.execute("SELECT scheduled_at FROM scheduled_posts").fetchall()
@@ -5155,9 +5232,61 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             await query.answer("Не вдалося завантажити заплановані тексти.", show_alert=True)
         return
 
-    if action == "streets":
-        # Порожня кнопка-заготовка. Функціонал додамо окремим наступним кроком.
+    if action.startswith("geo_set:"):
+        try:
+            post_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                row = db.execute("SELECT created_at, geo_address FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+            if not row:
+                await query.answer("Публікацію вже прибрано з розкладу.", show_alert=True)
+                return
+            context.user_data["scheduled_geo_waiting"] = row[0]
+            context.user_data["scheduled_geo_post_id"] = post_id
+            await safe_admin_query_edit(
+                query,
+                "📍 Вкажіть вулицю або адресу. Я знайду координати через пошук карти й застосую адресу до всіх повторень цієї папки. Надішліть адресу одним повідомленням.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("✖️ Скасувати", callback_data="scheduled_posts:geo_cancel")
+                ]])
+            )
+            await query.answer()
+        except Exception as error:
+            print("SCHEDULED GEO SETUP ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося відкрити налаштування геолокації.", show_alert=True)
+        return
+
+    if action == "geo_cancel":
+        context.user_data.pop("scheduled_geo_waiting", None)
+        context.user_data.pop("scheduled_geo_post_id", None)
+        await safe_admin_query_edit(query, "Встановлення геолокації скасовано.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]]))
         await query.answer()
+        return
+
+    if action.startswith("geo_remove:"):
+        try:
+            post_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                row = db.execute("SELECT created_at FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+                if not row:
+                    await query.answer("Папку не знайдено.", show_alert=True)
+                    return
+                db.execute("""
+                    UPDATE scheduled_posts
+                    SET geo_address = NULL, geo_latitude = NULL, geo_longitude = NULL,
+                        geo_label = NULL, geo_user_id = NULL
+                    WHERE created_at = ?
+                """, (row[0],))
+            await query.answer("Геолокацію прибрано для всієї папки.")
+            await safe_admin_query_edit(query, "🗑 Геолокацію прибрано для всіх публікацій цієї папки.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("📍 Геолокація", callback_data=f"scheduled_posts:geo_set:{post_id}")],
+                    [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")],
+                    [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
+                ]))
+        except Exception as error:
+            print("SCHEDULED GEO REMOVE ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося прибрати геолокацію.", show_alert=True)
         return
 
     if action.startswith("item:"):
@@ -5165,13 +5294,13 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             post_id = int(action.split(":", 1)[1])
             with sqlite3.connect(MAP_DB) as db:
                 row = db.execute(
-                    "SELECT target_chat_id, scheduled_at FROM scheduled_posts WHERE id = ?",
+                    "SELECT target_chat_id, scheduled_at, created_at, geo_address FROM scheduled_posts WHERE id = ?",
                     (post_id,)
                 ).fetchone()
             if not row:
                 await query.answer("Цю публікацію вже скасовано або її немає в розкладі.", show_alert=True)
                 return
-            target_chat_id, scheduled_at = row
+            target_chat_id, scheduled_at, series_created_at, geo_address = row
             when = datetime.fromisoformat(scheduled_at)
             if when.tzinfo is None:
                 when = when.replace(tzinfo=KYIV_TZ)
@@ -5183,7 +5312,11 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 f"🕒 Час: {when.strftime('%H:%M')} (Київ)\n"
                 f"📍 Місце: {destination}",
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🏙 Вулиці", callback_data="scheduled_posts:streets")],
+                    [InlineKeyboardButton(
+                        "✏️ Змінити вулицю" if geo_address else "📍 Геолокація",
+                        callback_data=f"scheduled_posts:geo_set:{post_id}"
+                    )],
+                    *([[InlineKeyboardButton("🗑 Прибрати геолокацію", callback_data=f"scheduled_posts:geo_remove:{post_id}")]] if geo_address else []),
                     [InlineKeyboardButton("👁 Переглянути пост", callback_data=f"scheduled_posts:preview:{post_id}")],
                     [InlineKeyboardButton("❌ Скасувати публікацію", callback_data=f"scheduled_posts:cancel:{post_id}")],
                     [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")],
@@ -5321,7 +5454,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             await query.answer("Не вдалося показати перегляд. Деталі надіслав у чат.", show_alert=True)
 
 
-async def publish_post_draft(bot, target_chat_id, draft, delete_after_seconds=None):
+async def publish_post_draft(bot, target_chat_id, draft, delete_after_seconds=None, geo=None):
     keyboard_rows = [
         [InlineKeyboardButton(item["text"], url=item["url"]) for item in row]
         for row in draft.get("keyboard", [])
@@ -5347,6 +5480,40 @@ async def publish_post_draft(bot, target_chat_id, draft, delete_after_seconds=No
             disable_web_page_preview=True
         )
 
+    if geo and sent_message and sent_message.chat and sent_message.chat.id in (CHAT_ID, CHANNEL_ID):
+        try:
+            created = datetime.utcnow()
+            with sqlite3.connect(MAP_DB) as db:
+                cursor = db.execute("""
+                    INSERT INTO vacancy_markers
+                    (user_id, chat_id, message_id, text, latitude, longitude,
+                     label, created_at, expires_at, button_message_id, is_closed, is_manual)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0)
+                """, (
+                    int(geo.get("user_id") or 0), sent_message.chat.id,
+                    sent_message.message_id,
+                    (draft.get("text") or geo.get("address") or "Запланована публікація")[:3000],
+                    float(geo["latitude"]), float(geo["longitude"]),
+                    geo.get("label") or geo.get("address") or "Місце публікації",
+                    created.isoformat(), (created + timedelta(hours=12)).isoformat()
+                ))
+                marker_id = cursor.lastrowid
+            map_button = InlineKeyboardButton(
+                "🗺 Переглянути на карті",
+                url=f"https://t.me/PartTimeJobHub_bot_bot?startapp=marker_{marker_id}"
+            )
+            keyboard_rows.append([map_button])
+            await bot.edit_message_reply_markup(
+                chat_id=sent_message.chat.id, message_id=sent_message.message_id,
+                reply_markup=InlineKeyboardMarkup(keyboard_rows)
+            )
+            print("SCHEDULED POST MAP MARKER CREATED:", {
+                "message_id": sent_message.message_id, "marker_id": marker_id,
+                "address": geo.get("address")
+            }, flush=True)
+        except Exception as geo_error:
+            print("SCHEDULED POST GEO PUBLISH ERROR:", repr(geo_error), flush=True)
+
     if (
         delete_after_seconds
         and sent_message
@@ -5368,7 +5535,12 @@ async def scheduled_posts_worker(app):
                 target_chat_id INTEGER NOT NULL,
                 scheduled_at TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                geo_address TEXT,
+                geo_latitude REAL,
+                geo_longitude REAL,
+                geo_label TEXT,
+                geo_user_id INTEGER
             )
         """)
 
@@ -5377,7 +5549,7 @@ async def scheduled_posts_worker(app):
             now_kyiv = datetime.now(KYIV_TZ)
             with sqlite3.connect(MAP_DB) as db:
                 rows = db.execute(
-                    "SELECT id, target_chat_id, scheduled_at, payload_json FROM scheduled_posts ORDER BY scheduled_at"
+                    "SELECT id, target_chat_id, scheduled_at, payload_json, geo_address, geo_latitude, geo_longitude, geo_label, geo_user_id FROM scheduled_posts ORDER BY scheduled_at"
                 ).fetchall()
 
             due_rows = []
@@ -5391,11 +5563,18 @@ async def scheduled_posts_worker(app):
                 except Exception as time_error:
                     print("SCHEDULED POST INVALID TIME:", row[0], repr(time_error), flush=True)
 
-            for post_id, target_chat_id, scheduled_at, payload_json in due_rows[:10]:
+            for post_id, target_chat_id, scheduled_at, payload_json, geo_address, geo_latitude, geo_longitude, geo_label, geo_user_id in due_rows[:10]:
                 try:
+                    geo = None
+                    if geo_address and geo_latitude is not None and geo_longitude is not None:
+                        geo = {
+                            "address": geo_address, "latitude": geo_latitude,
+                            "longitude": geo_longitude, "label": geo_label,
+                            "user_id": geo_user_id
+                        }
                     await publish_post_draft(
                         app.bot, target_chat_id, json.loads(payload_json),
-                        delete_after_seconds=12 * 60 * 60
+                        delete_after_seconds=12 * 60 * 60, geo=geo
                     )
                     with sqlite3.connect(MAP_DB) as db:
                         db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
