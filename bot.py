@@ -4416,11 +4416,15 @@ def build_post_calendar(year, month, selected_dates=None, selected_count=None):
                 label = "❌" + str(day)
                 callback = "post_calendar:noop"
             else:
-                label = ("🔵" if key in selected_dates else "") + str(day)
+                label = str(day)
                 if count:
                     label += f"·{count}"
                 callback = f"post_calendar:day:{key}"
-            row.append(InlineKeyboardButton(label, callback_data=callback))
+            row.append(InlineKeyboardButton(
+                label,
+                callback_data=callback,
+                api_kwargs={"style": "primary"} if key in selected_dates and datetime(year, month, day).date() >= today else None
+            ))
         keyboard.append(row)
 
     previous = datetime(year, month, 1) - timedelta(days=1)
@@ -4443,7 +4447,7 @@ def build_post_calendar(year, month, selected_dates=None, selected_count=None):
     count_label = f"Обрано: {selected_count} публікації(й) на добу. " if selected_count else ""
     text_value = (
         f"🗓 ПЛАН ПУБЛІКАЦІЙ — {month_names[month]} {year}\n"
-        "Натискай на дати, щоб вибрати або прибрати їх. Вибрані дні позначаються 🔵.\n"
+        "Натискай на дати, щоб вибрати або прибрати їх. Вибрані дні стають синіми.\n"
         f"Дати: {selected_label}\n"
         f"{count_label}"
         "Після вибору дат натисни кількість публікацій на добу."
