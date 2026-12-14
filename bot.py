@@ -3900,13 +3900,43 @@ async def start_map_server():
 
 # ================= ЗАПУСК КАРТИ =================
 
+def main_menu_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🌐 Сайт у Google — rab.kiev.ua", url="https://rab.kiev.ua")],
+        [InlineKeyboardButton("🏗 Будівельний простір — Київ 🟢", url="https://t.me/budivnytstvo_riznorobochi_kyiv")],
+        [InlineKeyboardButton("🚫 Київ | Чат обговорення ЧС", url="https://t.me/kiev_shat")],
+        [InlineKeyboardButton("💬 Чат підробітку м. Києва", url="https://t.me/kiev_part_time_job")],
+        [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="main_menu:stats_soon")]
+    ])
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    sent = await send_map_announcement(
-        context.bot,
-        update.effective_chat.id
+    chat = update.effective_chat
+    if not chat:
+        return
+
+    sent = await context.bot.send_message(
+        chat_id=chat.id,
+        text=(
+            "👋 Вітаємо у <b>PartTimeJobHub</b>!\n\n"
+            "Корисні ресурси для роботи, спілкування та новин Києва.\n"
+            "Оберіть потрібний розділ нижче 👇"
+        ),
+        reply_markup=main_menu_keyboard(),
+        parse_mode="HTML",
+        disable_web_page_preview=True
     )
-    if update.effective_chat.type == "private":
+    if chat.type == "private":
         context.user_data["home_announcement_message_id"] = sent.message_id
+
+
+async def main_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query.data == "main_menu:stats_soon":
+        await query.answer(
+            "📊 Розділ статистики відвідуваності карти готується.",
+            show_alert=True
+        )
 
 
 async def home_screen(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6022,6 +6052,10 @@ def main():
     )
     app.add_handler(
         CallbackQueryHandler(map_stats_callback, pattern=r"^map_stats:")
+    )
+
+    app.add_handler(
+        CallbackQueryHandler(main_menu_callback, pattern=r"^main_menu:")
     )
 
     app.add_handler(
