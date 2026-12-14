@@ -5105,8 +5105,10 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
                 f"📍 Місце: {destination}\\n"
                 "Усі години — за Києвом."
             )
-            await admin_home_query(query, context)
             await query.answer("Розклад збережено.")
+            # Збереження розкладу завершує роботу з оголошенням:
+            # виходимо з адмінрежиму та автоматично показуємо карту як після /start.
+            await finish_admin_mode(update, context)
         except Exception as error:
             print("MULTI-DATE BUTTON SCHEDULE ERROR:", repr(error), flush=True)
             await query.answer("Не вдалося зберегти розклад.", show_alert=True)
@@ -5201,12 +5203,8 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
             "post_week_start", "post_week_count"
         ):
             context.user_data.pop(key, None)
-        await safe_admin_query_edit(query, 
-            "✅ Планування завершено. Адміністративна сесія залишається активною.\n\n"
-            "Можеш одразу створити наступну публікацію командою /post."
-        )
-        await admin_home_query(query, context)
-        await query.answer()
+        await query.answer("Планування завершено.")
+        await finish_admin_mode(update, context)
         return
     await query.answer("Невідома дія.", show_alert=True)
 
