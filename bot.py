@@ -5308,6 +5308,20 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= КІНЕЦЬ ПУБЛІКАЦІЇ =================
 
+async def cleanup_admin_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Прибирає приватні повідомлення адміністратора після виконання команд."""
+    message = update.effective_message
+    user = update.effective_user
+    if (
+        message
+        and update.effective_chat
+        and update.effective_chat.type == "private"
+        and user
+        and user.id in admin_sessions
+    ):
+        await delete_admin_input(message)
+
+
 # ================= ЗАПУСК =================
 
 def main():
@@ -5367,6 +5381,14 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(scheduled_posts_callback, pattern=r"^scheduled_posts:")
+    )
+
+    app.add_handler(
+        MessageHandler(
+            filters.ChatType.PRIVATE & (filters.TEXT | filters.PHOTO | filters.Document.ALL | filters.VOICE | filters.VIDEO),
+            cleanup_admin_private_message
+        ),
+        group=10
     )
 
     # Отримання тексту для публікації
