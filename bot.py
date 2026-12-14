@@ -4848,6 +4848,11 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
 
     action = query.data.split(":", 1)[1]
 
+    if action == "home":
+        await admin_home_query(query, context)
+        await query.answer()
+        return
+
     if action == "list":
         try:
             with sqlite3.connect(MAP_DB) as db:
@@ -4856,10 +4861,11 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 ).fetchall()
 
             if not rows:
-                await safe_admin_query_edit(query, 
+                await safe_admin_query_edit(query,
                     "🗓 Запланованих публікацій поки немає.",
                     reply_markup=InlineKeyboardMarkup([
-                        [InlineKeyboardButton("↻ Оновити", callback_data="scheduled_posts:list")]
+                        [InlineKeyboardButton("↻ Оновити", callback_data="scheduled_posts:list")],
+                        [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
                     ])
                 )
                 await query.answer()
