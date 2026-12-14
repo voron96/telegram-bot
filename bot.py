@@ -4526,8 +4526,9 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for hour in range(24):
             clock = f"{hour:02d}:00"
             hour_buttons.append(InlineKeyboardButton(
-                ("🟦 " if clock in context.user_data["post_selected_hours"] else "") + clock,
-                callback_data=f"post_calendar:multi_time:{hour:02d}"
+                clock,
+                callback_data=f"post_calendar:multi_time:{hour:02d}",
+                style="primary" if clock in context.user_data["post_selected_hours"] else None
             ))
         keyboard = [hour_buttons[index:index + 4] for index in range(0, 24, 4)]
         keyboard.append([InlineKeyboardButton(
@@ -4567,8 +4568,9 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         for value in range(24):
             item = f"{value:02d}:00"
             row.append(InlineKeyboardButton(
-                ("🟦 " if item in selected_hours else "") + item,
-                callback_data=f"post_calendar:multi_time:{value:02d}"
+                item,
+                callback_data=f"post_calendar:multi_time:{value:02d}",
+                style="primary" if item in selected_hours else None
             ))
             if len(row) == 4:
                 keyboard.append(row)
