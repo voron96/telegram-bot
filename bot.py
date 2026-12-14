@@ -2574,7 +2574,7 @@ async def send_daily_message(bot):
     "👋 <b>Вітаємо у PartTimeJobHub!</b>\n\n"
 
     '📋 Перед публікацією оголошення ознайомтеся з '
-    '<a href="https://telegram.me/kiev_part_time_job/68858"><b>правилами ↗️</b></a> '
+        [InlineKeyboardButton("PartTimeJobHub - Київ🟢", url="https://t.me/kiev_part_time_job")],
     'та дотримуйтесь їх 🫡\n\n'
 
     "⚠️ За порушення правил бот або адміністрація можуть обмежити можливість "
