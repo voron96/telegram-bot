@@ -3730,7 +3730,8 @@ def admin_home_text():
 
 def admin_home_markup():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
+        [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")],
+        [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
     ])
 
 
@@ -4888,7 +4889,8 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 ])
 
             buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
-            await safe_admin_query_edit(query, 
+            buttons.append([InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")])
+            await safe_admin_query_edit(query,
                 "\n".join(lines),
                 reply_markup=InlineKeyboardMarkup(buttons)
             )
@@ -4923,7 +4925,8 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("👁 Переглянути пост", callback_data=f"scheduled_posts:preview:{post_id}")],
                     [InlineKeyboardButton("❌ Скасувати публікацію", callback_data=f"scheduled_posts:cancel:{post_id}")],
-                    [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")]
+                    [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")],
+                    [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
                 ])
             )
             await query.answer()
@@ -4936,6 +4939,22 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
         try:
             post_id = int(action.split(":", 1)[1])
             with sqlite3.connect(MAP_DB) as db:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS canceled_scheduled_posts (
+                        id INTEGER PRIMARY KEY,
+                        target_chat_id INTEGER NOT NULL,
+                        scheduled_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        canceled_at TEXT NOT NULL
+                    )
+                """)
+                db.execute("""
+                    INSERT OR REPLACE INTO canceled_scheduled_posts
+                    (id, target_chat_id, scheduled_at, payload_json, created_at, canceled_at)
+                    SELECT id, target_chat_id, scheduled_at, payload_json, created_at, ?
+                    FROM scheduled_posts WHERE id = ?
+                """, (datetime.now(KYIV_TZ).isoformat(), post_id))
                 cursor = db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
                 deleted = cursor.rowcount
             if not deleted:
@@ -4950,7 +4969,8 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 await safe_admin_query_edit(query, 
                     "✅ Публікацію скасовано.\n\n🗓 Запланованих публікацій більше немає.",
                     reply_markup=InlineKeyboardMarkup([
-                        [InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")]
+                        [InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")],
+                        [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
                     ])
                 )
             else:
@@ -4970,6 +4990,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                         )
                     ])
                 buttons.append([InlineKeyboardButton("↻ Оновити список", callback_data="scheduled_posts:list")])
+                buttons.append([InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")])
                 await safe_admin_query_edit(query, "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
             await query.answer("Публікацію скасовано.")
         except Exception as error:
