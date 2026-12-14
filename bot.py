@@ -4106,6 +4106,51 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await admin_home_reply(update.effective_message, context)
 
 
+def preserve_custom_emoji_as_html(text, entities):
+    """Перетворює Telegram custom_emoji entities на HTML-теги, сумісні з Bot API."""
+    if not text or not entities:
+        return text, {}
+
+    def utf16_index(value, offset):
+        units = 0
+        for index, char in enumerate(value):
+            next_units = units + len(char.encode("utf-16-le")) // 2
+            if next_units > offset:
+                return index
+            if next_units == offset:
+                return index + 1
+            units = next_units
+        return len(value)
+
+    replacements = {}
+    spans = []
+    for entity in entities:
+        if getattr(entity, "type", None) != "custom_emoji":
+            continue
+        emoji_id = getattr(entity, "custom_emoji_id", None)
+        if not emoji_id:
+            continue
+        start = utf16_index(text, entity.offset)
+        end = utf16_index(text, entity.offset + entity.length)
+        if start >= end:
+            continue
+        spans.append((start, end, str(emoji_id)))
+
+    result = text
+    for index, (start, end, emoji_id) in enumerate(sorted(spans, reverse=True)):
+        token = "TG_CUSTOM_EMOJI_TOKEN_{}X".format(index)
+        emoji_text = text[start:end]
+        replacements[token] = (
+            '<tg-emoji emoji-id="{}">{}</tg-emoji>'.format(
+                html.escape(emoji_id, quote=True),
+                html.escape(emoji_text)
+            )
+        )
+        result = result[:start] + token + result[end:]
+
+    return result, replacements
+
+
 async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     user = update.effective_user
@@ -4437,6 +4482,10 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     raw_text = (message.text or message.caption or "").strip()
     photo_file_id = message.photo[-1].file_id if message.photo else None
+    source_entities = message.entities if message.text is not None else message.caption_entities
+    raw_text, custom_emoji_tags = preserve_custom_emoji_as_html(
+        raw_text, source_entities
+    )
 
     if not raw_text and not photo_file_id:
         await admin_status_reply(message, context, "Надішли текст або фотографію з підписом.")
@@ -4503,6 +4552,10 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     pieces.append(html.escape(result_text[cursor:]))
     final_text = "".join(pieces).strip()
     final_text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", final_text)
+    # Повертаємо справжні custom-emoji теги вже після HTML-екранування,
+    # щоб не перетворити їх на звичайний текст.
+    for token, emoji_html in custom_emoji_tags.items():
+        final_text = final_text.replace(token, emoji_html)
 
     if not re.sub(r"<[^>]+>", "", final_text).strip() and not photo_file_id:
         await admin_status_reply(message, context, "❌ Додай текст публікації.")
