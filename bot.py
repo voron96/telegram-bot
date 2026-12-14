@@ -3889,6 +3889,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.bot,
         update.effective_chat.id
     )
+
+
+async def home_screen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Вихід з адмінрежиму та повернення на головний екран карти."""
+    await finish_admin_mode(update, context)
     
 # ================= КЕРУВАННЯ ПУБЛІКАЦІЯМИ =================
 
@@ -4154,8 +4159,7 @@ async def cancel_publication(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context.user_data["waiting_for_publication"] = False
     context.user_data.pop("post_draft", None)
     await delete_admin_input(update.effective_message)
-    await admin_status_reply(update.effective_message, context, "Створення публікації скасовано.")
-    await admin_home_reply(update.effective_message, context)
+    await finish_admin_mode(update, context)
 
 
 def preserve_custom_emoji_as_html(text, entities):
@@ -4671,8 +4675,8 @@ async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if action == "cancel":
         context.user_data.pop("post_draft", None)
         context.user_data.pop("post_target_chat_id", None)
-        await query.edit_message_text("Створення публікації скасовано.")
-        await query.answer()
+        await query.answer("Створення публікації скасовано.")
+        await finish_admin_mode(update, context)
         return
 
     if action in ("chat", "channel"):
@@ -4715,8 +4719,8 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         context.user_data.pop("waiting_for_week_times", None)
         context.user_data.pop("post_week_start", None)
         context.user_data.pop("post_week_count", None)
-        await query.edit_message_text("Створення публікації скасовано.")
-        await query.answer()
+        await query.answer("Створення публікації скасовано.")
+        await finish_admin_mode(update, context)
         return
 
     target_chat_id = context.user_data.get("post_target_chat_id")
@@ -5900,6 +5904,9 @@ def main():
 
     app.add_handler(
         CommandHandler("start", start)
+    )
+    app.add_handler(
+        CommandHandler("home", home_screen)
     )
 
     # Команда входу в адміністративну панель
