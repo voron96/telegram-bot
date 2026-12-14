@@ -639,13 +639,11 @@ async def record_map_visit(request):
 
 def build_map_stats_text():
     now = datetime.now(KYIV_TZ)
-    day_start = datetime(
+    day_start_dt = datetime(
         now.year, now.month, now.day, 0, 0, 0, tzinfo=KYIV_TZ
-    ).timestamp()
-    next_day = datetime(
-        now.year, now.month, now.day, 0, 0, 0, tzinfo=KYIV_TZ
-    ) + timedelta(days=1)
-    day_end = next_day.timestamp()
+    )
+    day_start = day_start_dt.timestamp()
+    day_end = (day_start_dt + timedelta(days=1)).timestamp()
 
     with sqlite3.connect(MAP_DB) as db:
         unique_visitors, total_visits = db.execute("""
@@ -654,11 +652,31 @@ def build_map_stats_text():
             WHERE visited_at >= ? AND visited_at < ?
         """, (day_start, day_end)).fetchone()
 
+        hourly_rows = []
+        for hour in range(24):
+            hour_start_dt = day_start_dt + timedelta(hours=hour)
+            hour_end_dt = day_start_dt + timedelta(hours=hour + 1)
+            hour_start = hour_start_dt.timestamp()
+            hour_end = hour_end_dt.timestamp()
+            visitors = db.execute("""
+                SELECT COUNT(DISTINCT user_id)
+                FROM map_visits
+                WHERE visited_at >= ? AND visited_at < ?
+            """, (hour_start, hour_end)).fetchone()[0]
+            hourly_rows.append(
+                f"{hour:02d}:00–{(hour + 1) % 24:02d}:00  |  {visitors}"
+            )
+
+    hourly_table = "\n".join(hourly_rows)
     return (
-        "📊 СТАТИСТИКА ВІДВІДУВАНЬ КАРТИ\n\n"
-        f"📅 {now.strftime('%d.%m.%Y')} (00:00–23:59, Київ)\n\n"
-        f"👤 Унікальні відвідувачі: {unique_visitors}\n"
-        f"👁 Усього відвідувань: {total_visits}"
+        "📊 СТАТИСТИКА ВІДВІДУВАНЬ КАРТИ\n"
+        f"📅 {now.strftime('%d.%m.%Y')} (час Києва)\n\n"
+        "ГОДИНА             УНІКАЛЬНІ\n"
+        "------------------------------\n"
+        f"{hourly_table}\n"
+        "------------------------------\n"
+        f"👤 Унікальні за день: {unique_visitors}\n"
+        f"👁 Усього відкриттів: {total_visits}"
     )
 
 
