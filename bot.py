@@ -3714,6 +3714,7 @@ async def admin_status_reply(message, context, text, **kwargs):
 
     if previous_id:
         try:
+            kwargs.setdefault("reply_markup", None)
             await context.bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=previous_id,
@@ -4237,6 +4238,8 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.message:
+        context.user_data["admin_status_message_id"] = query.message.message_id
     user = query.from_user
 
     if (
@@ -4275,6 +4278,8 @@ async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.message:
+        context.user_data["admin_status_message_id"] = query.message.message_id
     user = query.from_user
 
     if (
@@ -4459,6 +4464,8 @@ def build_post_day_view(day_key):
 
 async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.message:
+        context.user_data["admin_status_message_id"] = query.message.message_id
     user = query.from_user
     if query.message.chat.type != "private" or not user or user.id not in admin_sessions:
         await query.answer("Немає доступу.", show_alert=True)
@@ -4816,6 +4823,8 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
 
 async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.message:
+        context.user_data["admin_status_message_id"] = query.message.message_id
     user = query.from_user
 
     if (
