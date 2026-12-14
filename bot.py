@@ -203,6 +203,14 @@ def init_map_db():
                 db.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {column} {sql_type}")
 
         db.execute("UPDATE scheduled_posts SET series_id = created_at WHERE series_id IS NULL OR series_id = ''")
+        db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_scheduled_posts_series_id
+            AFTER INSERT ON scheduled_posts
+            WHEN NEW.series_id IS NULL OR NEW.series_id = ''
+            BEGIN
+                UPDATE scheduled_posts SET series_id = NEW.created_at WHERE id = NEW.id;
+            END
+        """)
 
         db.execute("""
             CREATE TABLE IF NOT EXISTS chat_permissions (
