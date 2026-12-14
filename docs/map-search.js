@@ -1762,7 +1762,7 @@ async function searchAddress() {
           })
         }
       );
-      const data = await response.json();
+      let data = await response.json();
       if (!response.ok || !data.success) {
         sendSearchLog("dictionary_fallback_unavailable", {
           status: response.status,
@@ -1770,6 +1770,27 @@ async function searchAddress() {
         });
         return null;
       }
+
+      // Якщо вулицю ввели російською, повторюємо лише резервний пошук
+      // з додатковим українським варіантом. Початковий текст не змінюємо.
+      if ((!data.found || !data.result) && russianStreetVariant(street)) {
+        const variant = russianStreetVariant(street);
+        if (variant && variant !== normalize(street)) {
+          const retryResponse = await fetch(
+            MAP_API_URL + "/api/kyiv-dictionary-search",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ street: variant, house: String(house || "") })
+            }
+          );
+          const retryData = await retryResponse.json();
+          if (retryResponse.ok && retryData.success && retryData.found && retryData.result) {
+            data = retryData;
+          }
+        }
+      }
+
       if (!data.found || !data.result) {
         sendSearchLog("dictionary_fallback_not_found", {
           street, house, reason: data.reason || ""
