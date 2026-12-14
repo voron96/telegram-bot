@@ -3932,8 +3932,8 @@ async def safe_admin_query_edit(query, text, **kwargs):
 
 
 async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Команду /admin може викликати будь-який користувач у приватному чаті.
-    # Доступ до функцій адмін-панелі надається лише після правильного пароля.
+    # /admin доступна кожному в приватному чаті.
+    # Команда лише вмикає очікування пароля — жодного запиту текстом не надсилаємо.
     if not update.effective_chat or update.effective_chat.type != "private":
         return
 
@@ -3944,24 +3944,8 @@ async def admin_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     admin_sessions.discard(user.id)
     admin_password_wait.add(user.id)
-
-    # Спочатку надсилаємо запит пароля окремим новим повідомленням.
-    # Не використовуємо старе службове повідомлення: воно могло бути
-    # видалене або бути фото-повідомленням після /start.
-    try:
-        sent = await context.bot.send_message(
-            chat_id=update.effective_chat.id,
-            text="🔐 Введіть пароль адміністратора:"
-        )
-        context.user_data["admin_status_message_id"] = sent.message_id
-        print(f"ADMIN LOGIN PROMPT SENT: user_id={user.id}", flush=True)
-    except Exception as error:
-        admin_password_wait.discard(user.id)
-        print(f"ADMIN LOGIN PROMPT ERROR: user_id={user.id} error={error!r}", flush=True)
-        return
-
-    # Команду видаляємо тільки після успішної відправки запиту пароля.
     await delete_admin_input(message)
+    print(f"ADMIN PASSWORD WAITING: user_id={user.id}", flush=True)
 
 
 async def check_admin_password(update: Update, context: ContextTypes.DEFAULT_TYPE):
