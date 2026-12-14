@@ -3939,6 +3939,58 @@ async def admin_home_query(query, context):
     )
 
 
+async def delete_admin_preview_messages(bot, chat_id, context):
+    """Видаляє лише окремі повідомлення попереднього перегляду в приватному чаті."""
+    message_ids = context.user_data.pop("admin_service_message_ids", [])
+    for message_id in dict.fromkeys(message_ids):
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=message_id)
+        except Exception as error:
+            print("ADMIN PREVIEW CLEANUP ERROR:", message_id, repr(error), flush=True)
+
+
+async def finish_admin_mode(update, context):
+    """Завершує адмінрежим, очищає його службові повідомлення та запускає /start."""
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user or not chat or chat.type != "private":
+        return
+
+    await delete_admin_preview_messages(context.bot, chat.id, context)
+
+    status_message_id = context.user_data.pop("admin_status_message_id", None)
+    if status_message_id:
+        try:
+            await context.bot.delete_message(chat_id=chat.id, message_id=status_message_id)
+        except Exception as error:
+            print("ADMIN STATUS CLEANUP ERROR:", repr(error), flush=True)
+
+    # Видаляємо саме команду користувача, але не чіпаємо callback-повідомлення.
+    if update.message:
+        await delete_admin_input(update.message)
+
+    admin_sessions.discard(user.id)
+    admin_password_wait.discard(user.id)
+
+    for key in (
+        "waiting_for_publication", "waiting_for_schedule_time",
+        "waiting_for_multi_times", "waiting_for_week_times",
+        "scheduled_geo_waiting", "scheduled_geo_post_id",
+        "post_draft", "post_target_chat_id", "post_selected_dates",
+        "post_multi_count", "post_schedule_date", "post_week_start",
+        "post_week_count"
+    ):
+        context.user_data.pop(key, None)
+
+    # /start зараз відкриває карту. Залишаємо цю поведінку без змін.
+    await start(update, context)
+
+
+def track_admin_service_message(context, message):
+    if message:
+        context.user_data.setdefault("admin_service_message_ids", []).append(message.message_id)
+
+
 async def admin_status_reply(message, context, text, **kwargs):
     """Оновлює одне службове повідомлення адміна замість засмічення приватного чату."""
     chat_id = message.chat_id
@@ -4691,9 +4743,8 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         destination = "чаті" if target_chat_id == CHAT_ID else "каналі"
         context.user_data.pop("post_draft", None)
         context.user_data.pop("post_target_chat_id", None)
-        admin_sessions.discard(user.id)
-        await query.edit_message_text(f"✅ Публікацію розміщено в {destination}.")
         await query.answer("Опубліковано")
+        await finish_admin_mode(update, context)
     except Exception as error:
         print("PUBLICATION ERROR:", repr(error))
         await query.answer("Не вдалося опублікувати. Перевір права бота та формат тексту.", show_alert=True)
@@ -5257,6 +5308,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
     action = query.data.split(":", 1)[1]
 
     if action == "home":
+        await delete_admin_preview_messages(context.bot, user.id, context)
         await admin_home_query(query, context)
         await query.answer()
         return
@@ -5484,7 +5536,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             when = datetime.fromisoformat(scheduled_at).astimezone(KYIV_TZ)
             destination = "чат" if target_chat_id == CHAT_ID else "канал"
             await query.answer("Надсилаю попередній перегляд…")
-            await context.bot.send_message(
+            header_message = await context.bot.send_message(
                 chat_id=user.id,
                 text=(
                     f"👁 ПЕРЕГЛЯД ЗАПЛАНОВАНОЇ ПУБЛІКАЦІЇ №{post_id}\n"
@@ -5494,10 +5546,12 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                     "так, як його побачать у чаті."
                 )
             )
+            track_admin_service_message(context, header_message)
             draft = json.loads(payload_json)
             preview_warning = None
             try:
-                await publish_post_draft(context.bot, user.id, draft)
+                preview_message = await publish_post_draft(context.bot, user.id, draft)
+                track_admin_service_message(context, preview_message)
             except Exception as preview_error:
                 print("SCHEDULED POST PREVIEW SEND ERROR:", repr(preview_error), flush=True)
                 preview_warning = str(preview_error)[:700]
@@ -5507,23 +5561,26 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 plain_text = re.sub(r"<[^>]+>", "", plain_text)
                 plain_text = html.unescape(plain_text).strip()
                 if plain_text:
-                    await context.bot.send_message(
+                    fallback_message = await context.bot.send_message(
                         chat_id=user.id,
                         text="⚠️ Не вдалося відобразити фото або кнопки. Текст публікації:\n\n" + plain_text,
                         disable_web_page_preview=True
                     )
+                    track_admin_service_message(context, fallback_message)
                 else:
-                    await context.bot.send_message(
+                    fallback_message = await context.bot.send_message(
                         chat_id=user.id,
                         text="⚠️ Telegram не зміг показати попередній перегляд. Помилка: " + preview_warning
                     )
+                    track_admin_service_message(context, fallback_message)
         except Exception as error:
             print("SCHEDULED POST PREVIEW ERROR:", repr(error), flush=True)
             try:
-                await context.bot.send_message(
+                error_message = await context.bot.send_message(
                     chat_id=user.id,
                     text=f"❌ Не вдалося показати заплановану публікацію №{post_id}: {str(error)[:700]}"
                 )
+                track_admin_service_message(context, error_message)
             except Exception:
                 pass
             await query.answer("Не вдалося показати перегляд. Деталі надіслав у чат.", show_alert=True)
@@ -5717,12 +5774,7 @@ async def chat_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         )
 
-        admin_sessions.discard(user.id)
-
-        await update.effective_message.reply_text(
-            "🔒 Групу закрито для публікацій учасників.\n"
-            "Адміністратори можуть продовжувати писати."
-        )
+        await finish_admin_mode(update, context)
 
     except Exception as error:
         print("CHAT OFF ERROR:", repr(error))
@@ -5776,11 +5828,7 @@ async def chat_on(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (CHAT_ID,)
             )
 
-        admin_sessions.discard(user.id)
-
-        await update.effective_message.reply_text(
-            "🔓 Групу відкрито. Попередні дозволи учасників відновлено."
-        )
+        await finish_admin_mode(update, context)
 
     except Exception as error:
         print("CHAT ON ERROR:", repr(error))
@@ -5808,12 +5856,7 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await send_map_announcement(context.bot, CHANNEL_ID)
 
-        admin_sessions.discard(update.effective_user.id)
-
-        await update.effective_message.reply_text(
-            "✅ Оголошення опубліковано в каналі.",
-            disable_notification=True
-        )
+        await finish_admin_mode(update, context)
 
     except Exception as e:
         print(f"ПОМИЛКА ПУБЛІКАЦІЇ В КАНАЛ: {repr(e)}")
