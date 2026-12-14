@@ -3912,10 +3912,11 @@ async def start_map_server():
 
 def main_menu_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🌐 Сайт у Google — rab.kiev.ua", url="https://rab.kiev.ua")],
+        [InlineKeyboardButton("💼 PartTimeJobHub — Київ 🟢", url="https://t.me/kiev_part_time_job")],
+        [InlineKeyboardButton("📢 PartTimeJobHub — канал", url="https://t.me/robota_kiev_workk")],
         [InlineKeyboardButton("🏗 Будівельний простір — Київ 🟢", url="https://t.me/budivnytstvo_riznorobochi_kyiv")],
         [InlineKeyboardButton("🚫 Київ | Чат обговорення ЧС", url="https://t.me/kiev_shat")],
-        [InlineKeyboardButton("💼 PartTimeJobHub — Київ 🟢", url="https://t.me/kiev_part_time_job")],
+        [InlineKeyboardButton("🌐 Сайт у Google — rab.kiev.ua", url="https://rab.kiev.ua")],
         [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="map_stats:refresh")]
     ])
 
