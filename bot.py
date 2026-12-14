@@ -5155,6 +5155,11 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             await query.answer("Не вдалося завантажити заплановані тексти.", show_alert=True)
         return
 
+    if action == "streets":
+        # Порожня кнопка-заготовка. Функціонал додамо окремим наступним кроком.
+        await query.answer()
+        return
+
     if action.startswith("item:"):
         try:
             post_id = int(action.split(":", 1)[1])
@@ -5178,6 +5183,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                 f"🕒 Час: {when.strftime('%H:%M')} (Київ)\n"
                 f"📍 Місце: {destination}",
                 reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🏙 Вулиці", callback_data="scheduled_posts:streets")],
                     [InlineKeyboardButton("👁 Переглянути пост", callback_data=f"scheduled_posts:preview:{post_id}")],
                     [InlineKeyboardButton("❌ Скасувати публікацію", callback_data=f"scheduled_posts:cancel:{post_id}")],
                     [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")],
