@@ -4480,12 +4480,13 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not context.user_data.get("waiting_for_publication"):
         return
 
-    raw_text = (message.text or message.caption or "").strip()
+    raw_text = message.text if message.text is not None else (message.caption or "")
     photo_file_id = message.photo[-1].file_id if message.photo else None
     source_entities = message.entities if message.text is not None else message.caption_entities
     raw_text, custom_emoji_tags = preserve_custom_emoji_as_html(
         raw_text, source_entities
     )
+    raw_text = raw_text.strip()
 
     if not raw_text and not photo_file_id:
         await admin_status_reply(message, context, "Надішли текст або фотографію з підписом.")
