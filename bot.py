@@ -3,7 +3,8 @@ from telegram import (
     ChatPermissions,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    WebAppInfo
+    WebAppInfo,
+    BotCommand
 )
 from telegram.error import BadRequest, NetworkError
 from telegram.ext import (
@@ -3648,6 +3649,10 @@ async def post_init(app):
     global map_runner, map_bot
 
     await app.bot.delete_webhook(drop_pending_updates=True)
+    await app.bot.set_my_commands([
+        BotCommand("start", "Відкрити карту"),
+        BotCommand("home", "Головний екран")
+    ])
 
     map_bot = app.bot
 
