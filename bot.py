@@ -187,6 +187,18 @@ def init_map_db():
             )
         """)
 
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS map_visits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                visited_at REAL NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_map_visits_visited_at
+            ON map_visits(visited_at)
+        """)
+
         marker_columns = [
             row[1]
             for row in db.execute(
@@ -596,6 +608,97 @@ def verify_webapp_data(init_data):
     except Exception as error:
         print("WEBAPP VERIFY ERROR:", error)
         return None
+
+# ================= ОБЛІК ВІДВІДУВАНЬ КАРТИ =================
+
+async def record_map_visit(request):
+    try:
+        data = await request.json()
+        user = verify_webapp_data(data.get("initData", ""))
+        if not user or not user.get("id"):
+            return web.json_response(
+                {"success": False, "error": "Не вдалося перевірити Telegram"},
+                status=403
+            )
+
+        visited_at = datetime.now(KYIV_TZ).timestamp()
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute(
+                "INSERT INTO map_visits (user_id, visited_at) VALUES (?, ?)",
+                (int(user["id"]), visited_at)
+            )
+
+        return web.json_response({"success": True})
+    except Exception as error:
+        print("MAP VISIT RECORD ERROR:", repr(error), flush=True)
+        return web.json_response(
+            {"success": False, "error": "Не вдалося записати відвідування"},
+            status=500
+        )
+
+
+def build_map_stats_text():
+    now = datetime.now(KYIV_TZ)
+    day_start = datetime(
+        now.year, now.month, now.day, 0, 0, 0, tzinfo=KYIV_TZ
+    ).timestamp()
+    next_day = datetime(
+        now.year, now.month, now.day, 0, 0, 0, tzinfo=KYIV_TZ
+    ) + timedelta(days=1)
+    day_end = next_day.timestamp()
+
+    with sqlite3.connect(MAP_DB) as db:
+        unique_visitors, total_visits = db.execute("""
+            SELECT COUNT(DISTINCT user_id), COUNT(*)
+            FROM map_visits
+            WHERE visited_at >= ? AND visited_at < ?
+        """, (day_start, day_end)).fetchone()
+
+    return (
+        "📊 СТАТИСТИКА ВІДВІДУВАНЬ КАРТИ\n\n"
+        f"📅 {now.strftime('%d.%m.%Y')} (00:00–23:59, Київ)\n\n"
+        f"👤 Унікальні відвідувачі: {unique_visitors}\n"
+        f"👁 Усього відвідувань: {total_visits}"
+    )
+
+
+async def show_map_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    message = update.effective_message
+    if (
+        not user or not message or update.effective_chat.type != "private"
+        or user.id not in admin_sessions
+    ):
+        return
+
+    await admin_status_reply(
+        message, context, build_map_stats_text(),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 Оновити", callback_data="map_stats:refresh")],
+            [InlineKeyboardButton("↩️ Меню адміністратора", callback_data="scheduled_posts:home")]
+        ])
+    )
+
+
+async def map_stats_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+    if (
+        not query.message or query.message.chat.type != "private"
+        or not user or user.id not in admin_sessions
+    ):
+        await query.answer("Спочатку пройди авторизацію командою /admin.", show_alert=True)
+        return
+
+    await safe_admin_query_edit(
+        query, build_map_stats_text(),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 Оновити", callback_data="map_stats:refresh")],
+            [InlineKeyboardButton("↩️ Меню адміністратора", callback_data="scheduled_posts:home")]
+        ])
+    )
+    await query.answer("Статистику оновлено")
+
 
 # ================= ЗАХИСТ РЕЖИМУ БОГА =================
 
@@ -3547,6 +3650,10 @@ async def start_map_server():
         map_options
     )
 
+    # Облік кожного відкриття карти з підтвердженими даними Telegram.
+    app.router.add_post("/api/map-visit", record_map_visit)
+    app.router.add_route("OPTIONS", "/api/map-visit", map_options)
+
     # Пошук Geoapify через сервер: API-ключ не передається у браузер.
     app.router.add_post(
         "/api/geoapify-search",
@@ -3730,7 +3837,8 @@ def admin_home_text():
 def admin_home_markup():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")],
-        [InlineKeyboardButton("♻️ Збережені публікації", callback_data="post_templates:list")]
+        [InlineKeyboardButton("♻️ Збережені публікації", callback_data="post_templates:list")],
+        [InlineKeyboardButton("📊 Статистика", callback_data="map_stats:refresh")]
     ])
 
 
@@ -5447,6 +5555,9 @@ def main():
     app.add_handler(
         CommandHandler("admin", admin_login)
     )
+    app.add_handler(
+        CommandHandler("stats", show_map_stats)
+    )
 
     # Перевірка пароля адміністратора
     app.add_handler(
@@ -5483,6 +5594,9 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(post_templates_callback, pattern=r"^post_templates:")
+    )
+    app.add_handler(
+        CallbackQueryHandler(map_stats_callback, pattern=r"^map_stats:")
     )
 
     app.add_handler(
