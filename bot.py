@@ -2191,7 +2191,7 @@ async def main_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
                 disable_notification=True
             )
-            asyncio.create_task(delete_later(m, 15))
+            asyncio.create_task(delete_later(m, 10))
         else:
             warn_short_text.add(user.id)
             m = await context.bot.send_message(
@@ -2447,7 +2447,7 @@ async def send_daily_message(bot):
 async def daily_scheduler(app):
     """Фоновий цикл для щоденного повідомлення"""
     while True:
-        now_kiev = datetime.utcnow() + KIEV_OFFSET
+        now_kiev = datetime.now(KYIV_TZ)
         next_time = now_kiev.replace(hour=7, minute=0, second=0, microsecond=0)
         if now_kiev >= next_time:
             next_time += timedelta(days=1)
