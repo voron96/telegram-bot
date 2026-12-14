@@ -191,15 +191,18 @@ def init_map_db():
                 geo_latitude REAL,
                 geo_longitude REAL,
                 geo_label TEXT,
-                geo_user_id INTEGER
+                geo_user_id INTEGER,
+                series_id TEXT
             )
         """)
         scheduled_columns = [row[1] for row in db.execute("PRAGMA table_info(scheduled_posts)").fetchall()]
         for column, sql_type in (("geo_address", "TEXT"), ("geo_latitude", "REAL"),
                                  ("geo_longitude", "REAL"), ("geo_label", "TEXT"),
-                                 ("geo_user_id", "INTEGER")):
+                                 ("geo_user_id", "INTEGER"), ("series_id", "TEXT")):
             if column not in scheduled_columns:
                 db.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {column} {sql_type}")
+
+        db.execute("UPDATE scheduled_posts SET series_id = created_at WHERE series_id IS NULL OR series_id = ''")
 
         db.execute("""
             CREATE TABLE IF NOT EXISTS chat_permissions (
@@ -4113,6 +4116,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         series_created_at = context.user_data.get("scheduled_geo_waiting")
         post_id = context.user_data.get("scheduled_geo_post_id")
+        await delete_admin_input(message)
         request_id = "schedgeo_" + secrets.token_urlsafe(10)
         now = datetime.utcnow()
         try:
@@ -4136,7 +4140,7 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                         UPDATE scheduled_posts
                         SET geo_address = ?, geo_latitude = ?, geo_longitude = ?,
                             geo_label = ?, geo_user_id = ?
-                        WHERE created_at = ?
+                        WHERE series_id = ?
                     """, (address, found[0], found[1], found[2] or address, user.id, series_created_at))
                     changed = db.execute("SELECT changes()").fetchone()[0]
                 else:
@@ -4146,10 +4150,19 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop("scheduled_geo_post_id", None)
             if changed:
                 await admin_status_reply(message, context,
-                    f"✅ Адресу знайдено: {found[2] or address}\nЗастосовано до {changed} запланованих публікацій цієї папки. Для зміни або видалення відкрий будь-яку публікацію з цієї папки.")
+                    f"✅ Адресу знайдено: {found[2] or address}\nЗастосовано до {changed} запланованих публікацій цієї папки.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("✏️ Змінити вулицю", callback_data=f"scheduled_posts:geo_set:{post_id}")],
+                        [InlineKeyboardButton("🗑 Прибрати геолокацію", callback_data=f"scheduled_posts:geo_remove:{post_id}")],
+                        [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")]
+                    ]))
             else:
                 await admin_status_reply(message, context,
-                    "❌ Не вдалося знайти точні координати цієї адреси. Геолокацію не встановлено, кнопка карти не додаватиметься.")
+                    "❌ Не вдалося знайти точні координати цієї адреси. Геолокацію не встановлено, кнопка карти не додаватиметься.",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("📍 Ввести адресу ще раз", callback_data=f"scheduled_posts:geo_set:{post_id}")],
+                        [InlineKeyboardButton("⬅️ До запланованих публікацій", callback_data="scheduled_posts:list")]
+                    ]))
         except Exception as error:
             print("SCHEDULED GEO SEARCH ERROR:", repr(error), flush=True)
             context.user_data.pop("scheduled_geo_waiting", None)
@@ -5236,7 +5249,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
         try:
             post_id = int(action.split(":", 1)[1])
             with sqlite3.connect(MAP_DB) as db:
-                row = db.execute("SELECT created_at, geo_address FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+                row = db.execute("SELECT series_id, geo_address FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if not row:
                 await query.answer("Публікацію вже прибрано з розкладу.", show_alert=True)
                 return
@@ -5267,7 +5280,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
         try:
             post_id = int(action.split(":", 1)[1])
             with sqlite3.connect(MAP_DB) as db:
-                row = db.execute("SELECT created_at FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+                row = db.execute("SELECT series_id FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
                 if not row:
                     await query.answer("Папку не знайдено.", show_alert=True)
                     return
@@ -5275,7 +5288,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
                     UPDATE scheduled_posts
                     SET geo_address = NULL, geo_latitude = NULL, geo_longitude = NULL,
                         geo_label = NULL, geo_user_id = NULL
-                    WHERE created_at = ?
+                    WHERE series_id = ?
                 """, (row[0],))
             await query.answer("Геолокацію прибрано для всієї папки.")
             await safe_admin_query_edit(query, "🗑 Геолокацію прибрано для всіх публікацій цієї папки.",
