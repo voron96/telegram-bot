@@ -3721,7 +3721,6 @@ def admin_home_text():
         "✅ Авторизація успішна!\n\n"
         "Доступні команди:\n\n"
         "/post — створити публікацію\n"
-        "/cancel — скасувати створення публікації\n"
         "/publish — опублікувати оголошення в каналі\n"
         "/chat_off — закрити групу для публікацій\n"
         "/chat_on — відкрити групу для публікацій"
@@ -3731,7 +3730,7 @@ def admin_home_text():
 def admin_home_markup():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")],
-        [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
+        [InlineKeyboardButton("♻️ Збережені публікації", callback_data="post_templates:list")]
     ])
 
 
@@ -4264,6 +4263,24 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
         "photo_file_id": photo_file_id,
         "keyboard": [[{"text": b.text, "url": b.url}] for b in buttons],
     }
+
+    # Зберігаємо повний готовий макет поста для повторного використання.
+    try:
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS post_templates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                "INSERT INTO post_templates (payload_json, created_at) VALUES (?, ?)",
+                (json.dumps(context.user_data["post_draft"], ensure_ascii=False),
+                 datetime.now(KYIV_TZ).isoformat())
+            )
+    except Exception as template_error:
+        print("POST TEMPLATE SAVE ERROR:", repr(template_error), flush=True)
 
     choose_keyboard = InlineKeyboardMarkup([
         [
@@ -4833,6 +4850,86 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.answer("Невідома дія.", show_alert=True)
 
 
+async def post_templates_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+    if not query.message or query.message.chat.type != "private" or not user or user.id not in admin_sessions:
+        await query.answer("Спочатку пройди авторизацію командою /admin.", show_alert=True)
+        return
+
+    action = query.data.split(":", 1)[1]
+    if action == "list":
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS post_templates (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            rows = db.execute(
+                "SELECT id, payload_json, created_at FROM post_templates ORDER BY id DESC LIMIT 30"
+            ).fetchall()
+
+        if not rows:
+            await safe_admin_query_edit(
+                query, "♻️ Збережених публікацій поки немає.\n\nСтвори пост через /post — його повний текст, фото та кнопки збережуться автоматично.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")]
+                ])
+            )
+            await query.answer()
+            return
+
+        buttons = []
+        lines = ["♻️ ЗБЕРЕЖЕНІ ПУБЛІКАЦІЇ", "", "Натисни на потрібну, щоб використати її знову."]
+        for template_id, payload_json, created_at in rows:
+            try:
+                draft = json.loads(payload_json)
+                plain = re.sub(r"</?a\\b[^>]*>", "", draft.get("text", ""), flags=re.IGNORECASE)
+                plain = html.unescape(re.sub(r"<[^>]+>", "", plain)).strip()
+                title = (plain.splitlines()[0] if plain else ("Публікація з фото" if draft.get("photo_file_id") else "Публікація"))
+                title = title[:42]
+            except Exception:
+                title = "Збережена публікація"
+            buttons.append([InlineKeyboardButton(f"♻️ {title}", callback_data=f"post_templates:use:{template_id}")])
+        buttons.append([InlineKeyboardButton("🏠 Головна", callback_data="scheduled_posts:home")])
+        await safe_admin_query_edit(query, "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
+        await query.answer()
+        return
+
+    if action.startswith("use:"):
+        try:
+            template_id = int(action.split(":", 1)[1])
+            with sqlite3.connect(MAP_DB) as db:
+                row = db.execute("SELECT payload_json FROM post_templates WHERE id = ?", (template_id,)).fetchone()
+            if not row:
+                await query.answer("Шаблон не знайдено.", show_alert=True)
+                return
+            draft = json.loads(row[0])
+            context.user_data["post_draft"] = draft
+            context.user_data["waiting_for_publication"] = False
+            choose_keyboard = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("👥 Опублікувати в чаті", callback_data="post_target:chat"),
+                    InlineKeyboardButton("📢 Опублікувати в каналі", callback_data="post_target:channel"),
+                ],
+                [InlineKeyboardButton("❌ Скасувати", callback_data="post_target:cancel")]
+            ])
+            await safe_admin_query_edit(
+                query,
+                "✅ Готову публікацію завантажено: текст, фото та кнопки збережені.\n\nОбери місце публікації:",
+                reply_markup=choose_keyboard
+            )
+            await query.answer("Шаблон готовий до публікації.")
+        except Exception as error:
+            print("POST TEMPLATE LOAD ERROR:", repr(error), flush=True)
+            await query.answer("Не вдалося завантажити шаблон.", show_alert=True)
+        return
+
+    await query.answer("Невідома дія.", show_alert=True)
+
+
 async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if query.message:
@@ -5382,6 +5479,10 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(scheduled_posts_callback, pattern=r"^scheduled_posts:")
+    )
+
+    app.add_handler(
+        CallbackQueryHandler(post_templates_callback, pattern=r"^post_templates:")
     )
 
     app.add_handler(
