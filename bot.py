@@ -2588,6 +2588,8 @@ async def find_location_in_announcement(text):
 
     original = html.unescape(str(text))
     original = re.sub(r"<[^>]+>", " ", original)
+    # Прибираємо лише символи Markdown-оформлення, не сам текст.
+    original = re.sub(r"[*_~\u0060]+", "", original)
     original = re.sub(r"https?://\S+", " ", original)
 
     def norm(value):
@@ -2651,6 +2653,36 @@ async def find_location_in_announcement(text):
                 f"{name} {house}" if house else name
             )
         })
+ 
+    # Спеціальна, вузька перевірка адресного рядка.
+    # Вона спрацьовує лише коли рядок явно починається з «Адрес:»
+    # та містить російське/українське позначення вулиці й номер будинку.
+    # Інші рядки та загальні правила пошуку не змінюються.
+    explicit_address_re = re.compile(
+        r"^\s*адрес(?:а)?\s*[:：-]?\s*"
+        r"(?:ул(?:ица)?\.?|вул(?:иця)?\.?)\s*"
+        r"(" + word + r"(?:\s+" + word + r"){0,3}?)"
+        r"\s*,?\s*(" + number + r")\s*$",
+        re.IGNORECASE
+    )
+    for source_line in original.splitlines():
+        clean_line = re.sub(r"\s+", " ", source_line).strip()
+        address_match = explicit_address_re.match(clean_line)
+        if address_match:
+            street_name = address_match.group(1).strip()
+            house_number = address_match.group(2).strip()
+            add(
+                address_candidates,
+                "address",
+                street_name,
+                house_number,
+                f"{street_name}, {house_number}"
+            )
+            print("LOCATION EXPLICIT ADDRESS MATCH:", {
+                "line": clean_line,
+                "query": f"{street_name}, {house_number}"
+            }, flush=True)
+            break
 
     known_localities = [
         "Вишневе", "Буча", "Ірпінь", "Бровари", "Бориспіль",
