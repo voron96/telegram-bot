@@ -4438,7 +4438,7 @@ def build_post_calendar(year, month, selected_dates=None, selected_count=None):
         InlineKeyboardButton("2 на добу", callback_data="post_calendar:multi_count:2"),
         InlineKeyboardButton("3 на добу", callback_data="post_calendar:multi_count:3")
     ])
-    keyboard.append([InlineKeyboardButton("❌ Скасувати всі на завтра", callback_data="post_calendar:cancel_tomorrow")])
+    keyboard.append([InlineKeyboardButton("❌ Скасувати публікацію", callback_data="post_calendar:cancel_publication")])
     keyboard.append([InlineKeyboardButton("✅ Завершити планування", callback_data="post_calendar:finish")])
     selected_label = ", ".join(
         datetime.strptime(item, "%Y-%m-%d").strftime("%d")
@@ -4806,29 +4806,31 @@ async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_T
         await safe_admin_query_edit(query, text_value, reply_markup=markup)
         await query.answer("Публікацію скасовано.")
         return
-    if action == "cancel_tomorrow":
-        tomorrow = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
-        with sqlite3.connect(MAP_DB) as db:
-            rows = db.execute("SELECT id, scheduled_at FROM scheduled_posts").fetchall()
-            ids = []
-            for post_id, raw_time in rows:
-                try:
-                    value = datetime.fromisoformat(raw_time)
-                    if value.tzinfo is None:
-                        value = value.replace(tzinfo=KYIV_TZ)
-                    if value.astimezone(KYIV_TZ).date().isoformat() == tomorrow:
-                        ids.append(post_id)
-                except Exception:
-                    continue
-            if ids:
-                db.executemany("DELETE FROM scheduled_posts WHERE id = ?", [(item,) for item in ids])
-        now_kyiv = datetime.now(KYIV_TZ)
-        text_value, markup = build_post_calendar(now_kyiv.year, now_kyiv.month)
-        await safe_admin_query_edit(query, 
-            text_value + f"\n\n✅ Скасовано публікацій на завтра: {len(ids)}.",
-            reply_markup=markup
+    if action == "cancel_publication":
+        # Скасовуємо лише поточний режим планування. Чернетку тексту
+        # та вже збережені заплановані публікації не видаляємо.
+        for key in (
+            "post_selected_dates", "post_multi_count", "post_selected_hours",
+            "waiting_for_multi_times", "post_schedule_date",
+            "waiting_for_schedule_time", "waiting_for_week_times",
+            "post_week_start", "post_week_count"
+        ):
+            context.user_data.pop(key, None)
+
+        await safe_admin_query_edit(
+            query,
+            "✅ Повернення до головного меню адміністратора.\n\n"
+            "Доступні команди:\n\n"
+            "/post — створити публікацію\n"
+            "/cancel — скасувати створення публікації\n"
+            "/publish — опублікувати оголошення в каналі\n"
+            "/chat_off — закрити групу для публікацій\n"
+            "/chat_on — відкрити групу для публікацій",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🗓 Заплановані публікації", callback_data="scheduled_posts:list")]
+            ])
         )
-        await query.answer("Розклад на завтра скасовано.")
+        await query.answer("Повернуто до головного меню. Текст публікації збережено.")
         return
     if action == "finish":
         for key in (
