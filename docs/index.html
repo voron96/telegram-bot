@@ -1035,6 +1035,20 @@ loadHomeMarker();
 
 const MAP_API_URL = 'https://telegram-bot-production-b3fe24ca.up.railway.app';
 
+// Реєструємо кожне відкриття карти. Сервер зараховує лише валідний Telegram initData.
+async function recordMapVisit() {
+  if (!tg || !tg.initData) return;
+  try {
+    await fetch(MAP_API_URL + '/api/map-visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: tg.initData })
+    });
+  } catch (error) {
+    console.warn('Не вдалося записати відвідування карти:', error);
+  }
+}
+
 // Сесія режиму бога зберігається лише в пам'яті сторінки.
 // Після закриття Mini App токен зникає — пароль потрібен знову.
 let adminSessionToken = null;
@@ -1891,6 +1905,9 @@ async function pollPreparedVacancyCoordinates(requestId) {
     setStatus('⚠️ Координати ще не знайдено. Можна ввести адресу вручну.');
   }
 }
+
+// Фіксуємо одне відвідування при кожному відкритті Mini App.
+recordMapVisit();
 
 // ЗАПУСК ПЕРЕВІРКИ ПРАВ ДОСТУПУ
 initializeTelegramMode();
