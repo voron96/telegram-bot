@@ -3915,7 +3915,7 @@ def main_menu_keyboard():
         [InlineKeyboardButton("🌐 Сайт у Google — rab.kiev.ua", url="https://rab.kiev.ua")],
         [InlineKeyboardButton("🏗 Будівельний простір — Київ 🟢", url="https://t.me/budivnytstvo_riznorobochi_kyiv")],
         [InlineKeyboardButton("🚫 Київ | Чат обговорення ЧС", url="https://t.me/kiev_shat")],
-        [InlineKeyboardButton("PartTimeJobHub - Київ🟢", url="https://t.me/kiev_part_time_job")],
+        [InlineKeyboardButton("💼 PartTimeJobHub — Київ 🟢", url="https://t.me/kiev_part_time_job")],
         [InlineKeyboardButton("📊 Статистика відвідуваності карти", callback_data="map_stats:refresh")]
     ])
 
