@@ -1868,13 +1868,19 @@ def init_bot_message_cleanup_db():
         """)
 
 
-def schedule_bot_message_deletion(chat_id, message_id):
-    delete_at = datetime.utcnow().timestamp() + 12 * 60 * 60
+def schedule_bot_message_deletion(chat_id, message_id, delay_seconds=12 * 60 * 60):
+    # Кожне повідомлення має власний строк; короткий модераційний таймер
+    # може замінити стандартні 12 годин для цього самого message_id.
+    delete_at = datetime.utcnow().timestamp() + max(1, int(delay_seconds))
     with sqlite3.connect(MAP_DB) as db:
         db.execute("""
-            INSERT OR IGNORE INTO bot_message_deletions
-            (chat_id, message_id, delete_at, next_attempt_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO bot_message_deletions
+            (chat_id, message_id, delete_at, next_attempt_at, attempts)
+            VALUES (?, ?, ?, ?, 0)
+            ON CONFLICT(chat_id, message_id) DO UPDATE SET
+                delete_at = excluded.delete_at,
+                next_attempt_at = excluded.next_attempt_at,
+                attempts = 0
         """, (int(chat_id), int(message_id), delete_at, delete_at))
 
 
@@ -2020,8 +2026,10 @@ async def bot_message_cleanup_worker(app):
 
 
 async def delete_later(msg, sec):
-    # Для робочої групи та каналу діє єдиний 12-годинний таймер із постійної черги.
+    # У групі/каналі зберігаємо таймер у SQLite, щоб він пережив перезапуск.
+    # Для модераційних повідомлень тут задається 10 секунд, для постів — 12 годин.
     if getattr(msg, "chat", None) and msg.chat.id in (CHAT_ID, CHANNEL_ID):
+        schedule_bot_message_deletion(msg.chat.id, msg.message_id, sec)
         return
     await asyncio.sleep(sec)
     try:
@@ -2164,7 +2172,7 @@ async def main_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML",
             disable_notification=True
         )
-        asyncio.create_task(delete_later(m, 15))
+        asyncio.create_task(delete_later(m, 10))
         return
 
     # ----- EMOJI LIMIT -----
