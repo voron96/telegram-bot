@@ -4,7 +4,8 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     WebAppInfo,
-    BotCommand
+    BotCommand,
+    BotCommandScopeChat
 )
 from telegram.error import BadRequest, NetworkError
 from telegram.ext import (
@@ -3649,9 +3650,10 @@ async def post_init(app):
     global map_runner, map_bot
 
     await app.bot.delete_webhook(drop_pending_updates=True)
+    # У загальному меню команд залишаємо лише Start.
+    # /home додається окремо в особисте меню адміністратора після авторизації.
     await app.bot.set_my_commands([
-        BotCommand("start", "Відкрити карту"),
-        BotCommand("home", "Головний екран")
+        BotCommand("start", "Відкрити карту")
     ])
 
     map_bot = app.bot
@@ -3890,10 +3892,12 @@ async def start_map_server():
 # ================= ЗАПУСК КАРТИ =================
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await send_map_announcement(
+    sent = await send_map_announcement(
         context.bot,
         update.effective_chat.id
     )
+    if update.effective_chat.type == "private":
+        context.user_data["home_announcement_message_id"] = sent.message_id
 
 
 async def home_screen(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3922,7 +3926,8 @@ def admin_home_text():
         "/post — створити публікацію\n"
         "/publish — опублікувати оголошення в каналі\n"
         "/chat_off — закрити групу для публікацій\n"
-        "/chat_on — відкрити групу для публікацій"
+        "/chat_on — відкрити групу для публікацій\n"
+        "/home — головний екран (вихід з адмінки)"
     )
 
 
@@ -4108,7 +4113,46 @@ async def check_admin_password(update: Update, context: ContextTypes.DEFAULT_TYP
         )
         return
 
+    # Перед показом адмінпанелі прибираємо попередній екран карти,
+    # старі службові повідомлення та попереднє меню, якщо воно було.
+    await delete_admin_preview_messages(context.bot, message.chat_id, context)
+
+    previous_status_id = context.user_data.pop("admin_status_message_id", None)
+    if previous_status_id:
+        try:
+            await context.bot.delete_message(
+                chat_id=message.chat_id,
+                message_id=previous_status_id
+            )
+        except Exception:
+            pass
+
+    previous_home_id = context.user_data.pop("home_announcement_message_id", None)
+    if previous_home_id:
+        try:
+            await context.bot.delete_message(
+                chat_id=message.chat_id,
+                message_id=previous_home_id
+            )
+        except Exception:
+            pass
+
     admin_sessions.add(user.id)
+
+    # Команда /home відображається лише в меню команд цього адміністратора.
+    try:
+        await context.bot.set_my_commands(
+            [
+                BotCommand("home", "Головний екран — вихід з адмінки"),
+                BotCommand("post", "Створити публікацію"),
+                BotCommand("publish", "Опублікувати оголошення в каналі"),
+                BotCommand("chat_off", "Закрити групу для публікацій"),
+                BotCommand("chat_on", "Відкрити групу для публікацій"),
+            ],
+            scope=BotCommandScopeChat(chat_id=user.id)
+        )
+    except Exception as error:
+        print("ADMIN COMMAND MENU ERROR:", repr(error), flush=True)
 
     await admin_home_reply(message, context)
     
