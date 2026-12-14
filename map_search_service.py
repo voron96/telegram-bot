@@ -114,6 +114,17 @@ def map_norm(value):
     value = re.sub(r"[-‐‑‒–—]", " ", value)
     return re.sub(r"[^a-zа-яіїєґ0-9]+", " ", value).strip()
 
+def map_russian_street_variant(value):
+    """Додаткове українське написання російської назви для пошукових провайдерів."""
+    value = map_norm(value)
+    if not value or not re.search(r"[ыэёъ]|ии$", value):
+        return ""
+    value = re.sub(r"ии$", "ії", value)
+    value = value.replace("ы", "і")
+    value = value.replace("э", "е").replace("ё", "йо").replace("ъ", "")
+    return map_norm(value)
+
+
 def map_name_matches(found, wanted):
     found, wanted = map_norm(found), map_norm(wanted)
     if not found or not wanted:
@@ -439,11 +450,21 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
                 street_query = place_name
                 locality_is_kyiv = not requested_locality or map_norm(requested_locality) in {"київ", "киев", "kyiv", "kiev"}
                 if locality_is_kyiv:
-                    provider_results = await asyncio.gather(
-                        map_kyiv_gis(session, street_query, requested_house),
-                        map_geoapify(session, original),
-                        return_exceptions=True
-                    )
+                    russian_variant = map_russian_street_variant(street_query)
+                    search_variants = [street_query]
+                    if russian_variant and russian_variant != map_norm(street_query):
+                        search_variants.append(russian_variant)
+
+                    provider_jobs = []
+                    for variant in search_variants:
+                        provider_jobs.extend([
+                            map_kyiv_gis(session, variant, requested_house),
+                            map_geoapify(
+                                session,
+                                variant + (" " + requested_house if requested_house else "") + ", Київ"
+                            )
+                        ])
+                    provider_results = await asyncio.gather(*provider_jobs, return_exceptions=True)
                     for provider_result in provider_results:
                         if isinstance(provider_result, list):
                             results.extend(provider_result)
@@ -463,6 +484,10 @@ async def resolve_pending_vacancy(request_id, search_address, chat_id=None, mess
 
                 if not selected and locality_is_kyiv:
                     selected = await map_dictionary(session, street_query, requested_house)
+                    if not selected:
+                        russian_variant = map_russian_street_variant(street_query)
+                        if russian_variant and russian_variant != map_norm(street_query):
+                            selected = await map_dictionary(session, russian_variant, requested_house)
 
             elif is_area_query:
                 # Район/масив шукаємо як окремий географічний об'єкт,
