@@ -27,6 +27,7 @@ import secrets
 import hmac
 import hashlib
 import math
+import calendar
 from urllib.parse import parse_qsl, urlparse
 from aiohttp import web
 from datetime import datetime, timedelta
@@ -48,7 +49,6 @@ CHANNEL_LINK = "https://t.me/robota_kiev_workk"
 MIN_TEXT_LEN = 50
 MAX_EMOJI = 8
 MUTE_HOURS = 6
-KIEV_OFFSET = timedelta(hours=3)
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 warn_short_text = set()
@@ -1887,20 +1887,8 @@ def schedule_bot_message_deletion(chat_id, message_id, delay_seconds=12 * 60 * 6
 
 class CleanupExtBot(ExtBot):
     async def _track_cleanup_result(self, result):
-        messages = result if isinstance(result, (list, tuple)) else [result]
-        for sent_message in messages:
-            try:
-                if (
-                    sent_message
-                    and getattr(sent_message, "chat", None)
-                    and sent_message.chat.id in (CHAT_ID, CHANNEL_ID)
-                    and getattr(sent_message, "message_id", None)
-                ):
-                    schedule_bot_message_deletion(
-                        sent_message.chat.id, sent_message.message_id
-                    )
-            except Exception as error:
-                print("BOT MESSAGE CLEANUP REGISTER ERROR:", repr(error), flush=True)
+        # Не ставимо всі повідомлення бота на автоматичне видалення.
+        # 12 годин — лише для публікацій через /post; модерація має власний таймер.
         return result
 
     async def send_message(self, *args, **kwargs):
@@ -2027,8 +2015,8 @@ async def bot_message_cleanup_worker(app):
 
 
 async def delete_later(msg, sec):
-    # У групі/каналі зберігаємо таймер у SQLite, щоб він пережив перезапуск.
-    # Для модераційних повідомлень тут задається 10 секунд, для постів — 12 годин.
+    # Короткий таймер для службових повідомлень модерації.
+    # Публікації /post реєструються окремо після надсилання.
     if getattr(msg, "chat", None) and msg.chat.id in (CHAT_ID, CHANNEL_ID):
         schedule_bot_message_deletion(msg.chat.id, msg.message_id, sec)
         return
@@ -2188,7 +2176,7 @@ async def main_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML",
             disable_notification=True
         )
-        asyncio.create_task(delete_later(m, 15))
+        asyncio.create_task(delete_later(m, 10))
         return
 
     # ----- SHORT TEXT -----
@@ -3857,22 +3845,26 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
     if context.user_data.get("waiting_for_schedule_time"):
         value = (message.text or "").strip()
         if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
-            await message.reply_text("Введи час у форматі ГГ:ХХ, наприклад 14:00. Публікація буде завтра за київським часом.")
+            await message.reply_text("Введи час у форматі ГГ:ХХ, наприклад 14:00.")
             return
 
         target_chat_id = context.user_data.get("post_target_chat_id")
         draft = context.user_data.get("post_draft")
-        if not target_chat_id or not draft:
+        selected_date = context.user_data.get("post_schedule_date")
+        if not target_chat_id or not draft or not selected_date:
             context.user_data["waiting_for_schedule_time"] = False
-            await message.reply_text("Чернетку не знайдено. Почни створення заново командою /post.")
+            await message.reply_text("Чернетку або дату не знайдено. Почни створення заново командою /post.")
             return
 
-        now_kyiv = datetime.now(KYIV_TZ)
-        hour, minute = map(int, value.split(":"))
-        scheduled_at = (now_kyiv + timedelta(days=1)).replace(
-            hour=hour, minute=minute, second=0, microsecond=0
-        )
         try:
+            scheduled_at = datetime.strptime(
+                selected_date + " " + value, "%Y-%m-%d %H:%M"
+            ).replace(tzinfo=KYIV_TZ)
+            now_kyiv = datetime.now(KYIV_TZ)
+            if scheduled_at <= now_kyiv:
+                await message.reply_text("❌ Цей час уже минув. Вибери майбутній час за Києвом.")
+                return
+
             with sqlite3.connect(MAP_DB) as db:
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS scheduled_posts (
@@ -3887,16 +3879,19 @@ async def receive_publication(update: Update, context: ContextTypes.DEFAULT_TYPE
                     "INSERT INTO scheduled_posts (target_chat_id, scheduled_at, payload_json, created_at) VALUES (?, ?, ?, ?)",
                     (target_chat_id, scheduled_at.isoformat(), json.dumps(draft, ensure_ascii=False), now_kyiv.isoformat())
                 )
+
             context.user_data["waiting_for_schedule_time"] = False
-            context.user_data.pop("post_draft", None)
-            context.user_data.pop("post_target_chat_id", None)
-            admin_sessions.discard(user.id)
-            destination = "чаті" if target_chat_id == CHAT_ID else "каналі"
+            context.user_data.pop("post_schedule_date", None)
+            destination = "чат" if target_chat_id == CHAT_ID else "канал"
             await message.reply_text(
-                f"🗓 Публікацію заплановано на завтра о {value} за київським часом у {destination}."
+                f"✅ Заплановано на {scheduled_at.strftime('%d.%m.%Y о %H:%M')} за київським часом у {destination}. Можеш вибрати ще один день у календарі."
+            )
+            calendar_text, calendar_markup = build_post_calendar(scheduled_at.year, scheduled_at.month)
+            await context.bot.send_message(
+                chat_id=user.id, text=calendar_text, reply_markup=calendar_markup
             )
         except Exception as error:
-            print("SCHEDULE POST SAVE ERROR:", repr(error))
+            print("SCHEDULE POST SAVE ERROR:", repr(error), flush=True)
             await message.reply_text("❌ Не вдалося зберегти розклад публікації.")
         return
 
@@ -4022,7 +4017,7 @@ async def post_target_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         context.user_data["post_target_chat_id"] = target_chat_id
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("🚀 Опублікувати зараз", callback_data="post_when:now")],
-            [InlineKeyboardButton("🗓 Запланувати на завтра", callback_data="post_when:tomorrow")],
+            [InlineKeyboardButton("🗓 Календар на місяць", callback_data="post_when:calendar")],
             [InlineKeyboardButton("❌ Скасувати", callback_data="post_when:cancel")]
         ])
         destination = "чат" if action == "chat" else "канал"
@@ -4062,17 +4057,18 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await query.answer("Чернетку не знайдено. Почни з /post.", show_alert=True)
         return
 
-    if action == "tomorrow":
-        context.user_data["waiting_for_schedule_time"] = True
-        await query.edit_message_text(
-            "🕒 Напиши час у форматі ГГ:ХХ, наприклад 14:00.\n"
-            "Бот опублікує пост завтра о 14:00 за київським часом."
-        )
+    if action in ("tomorrow", "calendar"):
+        now_kyiv = datetime.now(KYIV_TZ)
+        calendar_text, calendar_markup = build_post_calendar(now_kyiv.year, now_kyiv.month)
+        await query.edit_message_text(calendar_text, reply_markup=calendar_markup)
         await query.answer()
         return
 
     try:
-        await publish_post_draft(context.bot, target_chat_id, draft)
+        await publish_post_draft(
+            context.bot, target_chat_id, draft,
+            delete_after_seconds=12 * 60 * 60
+        )
         destination = "чаті" if target_chat_id == CHAT_ID else "каналі"
         context.user_data.pop("post_draft", None)
         context.user_data.pop("post_target_chat_id", None)
@@ -4082,6 +4078,199 @@ async def post_when_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     except Exception as error:
         print("PUBLICATION ERROR:", repr(error))
         await query.answer("Не вдалося опублікувати. Перевір права бота та формат тексту.", show_alert=True)
+
+
+def build_post_calendar(year, month):
+    """Показує весь місяць і кількість постів на кожен день."""
+    with sqlite3.connect(MAP_DB) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS scheduled_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target_chat_id INTEGER NOT NULL,
+                scheduled_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        rows = db.execute("SELECT scheduled_at FROM scheduled_posts").fetchall()
+
+    counts = {}
+    for (raw_time,) in rows:
+        try:
+            value = datetime.fromisoformat(raw_time)
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=KYIV_TZ)
+            key = value.astimezone(KYIV_TZ).strftime("%Y-%m-%d")
+            counts[key] = counts.get(key, 0) + 1
+        except Exception:
+            continue
+
+    today = datetime.now(KYIV_TZ).date()
+    month_names = {
+        1:"СІЧЕНЬ",2:"ЛЮТИЙ",3:"БЕРЕЗЕНЬ",4:"КВІТЕНЬ",
+        5:"ТРАВЕНЬ",6:"ЧЕРВЕНЬ",7:"ЛИПЕНЬ",8:"СЕРПЕНЬ",
+        9:"ВЕРЕСЕНЬ",10:"ЖОВТЕНЬ",11:"ЛИСТОПАД",12:"ГРУДЕНЬ"
+    }
+    keyboard = [[
+        InlineKeyboardButton(day, callback_data="post_calendar:noop")
+        for day in ("Пн","Вт","Ср","Чт","Пт","Сб","Нд")
+    ]]
+    for week in calendar.monthcalendar(year, month):
+        row = []
+        for day in week:
+            if not day:
+                row.append(InlineKeyboardButton("·", callback_data="post_calendar:noop"))
+                continue
+            key = f"{year:04d}-{month:02d}-{day:02d}"
+            count = counts.get(key, 0)
+            label = f"{day}·{count}" if count else str(day)
+            if datetime(year, month, day).date() < today:
+                row.append(InlineKeyboardButton("▫️" + label, callback_data="post_calendar:noop"))
+            else:
+                row.append(InlineKeyboardButton(label, callback_data=f"post_calendar:day:{key}"))
+        keyboard.append(row)
+
+    previous = datetime(year, month, 1) - timedelta(days=1)
+    following = datetime(year, month, calendar.monthrange(year, month)[1]) + timedelta(days=1)
+    keyboard.append([
+        InlineKeyboardButton("◀️", callback_data=f"post_calendar:month:{previous.year}-{previous.month:02d}"),
+        InlineKeyboardButton("▶️", callback_data=f"post_calendar:month:{following.year}-{following.month:02d}")
+    ])
+    keyboard.append([InlineKeyboardButton("❌ Скасувати всі на завтра", callback_data="post_calendar:cancel_tomorrow")])
+    keyboard.append([InlineKeyboardButton("✅ Завершити планування", callback_data="post_calendar:finish")])
+    text_value = (
+        f"🗓 ПЛАН ПУБЛІКАЦІЙ — {month_names[month]} {year}\n"
+        "Натисни на день, щоб побачити години або додати пост.\n"
+        "Число після крапки — кількість запланованих публікацій."
+    )
+    return text_value, InlineKeyboardMarkup(keyboard)
+
+
+def build_post_day_view(day_key):
+    selected = datetime.strptime(day_key, "%Y-%m-%d").date()
+    with sqlite3.connect(MAP_DB) as db:
+        rows = db.execute(
+            "SELECT id, target_chat_id, scheduled_at FROM scheduled_posts ORDER BY scheduled_at"
+        ).fetchall()
+
+    entries = []
+    for post_id, target_chat_id, raw_time in rows:
+        try:
+            value = datetime.fromisoformat(raw_time)
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=KYIV_TZ)
+            value = value.astimezone(KYIV_TZ)
+            if value.date() == selected:
+                entries.append((post_id, target_chat_id, value))
+        except Exception:
+            continue
+    entries.sort(key=lambda item: item[2])
+
+    lines = [f"📅 {selected.strftime('%d.%m.%Y')}", f"Заплановано публікацій: {len(entries)}"]
+    buttons = []
+    for post_id, target_chat_id, value in entries:
+        destination = "чат" if target_chat_id == CHAT_ID else "канал"
+        lines.append(f"• {value.strftime('%H:%M')} — {destination} (№{post_id})")
+        buttons.append([InlineKeyboardButton(
+            f"❌ Скасувати {value.strftime('%H:%M')} №{post_id}",
+            callback_data=f"post_calendar:cancel:{post_id}:{day_key}"
+        )])
+    if not entries:
+        lines.append("На цей день публікацій ще немає.")
+    buttons.append([InlineKeyboardButton(
+        "➕ Додати публікацію на цей день",
+        callback_data=f"post_calendar:add:{day_key}"
+    )])
+    buttons.append([InlineKeyboardButton(
+        "⬅️ До календаря",
+        callback_data=f"post_calendar:month:{selected.year}-{selected.month:02d}"
+    )])
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def post_calendar_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = query.from_user
+    if query.message.chat.type != "private" or not user or user.id not in admin_sessions:
+        await query.answer("Немає доступу.", show_alert=True)
+        return
+
+    parts = query.data.split(":")
+    action = parts[1] if len(parts) > 1 else ""
+    if action == "noop":
+        await query.answer()
+        return
+    if action == "month":
+        year, month = map(int, parts[2].split("-"))
+        text_value, markup = build_post_calendar(year, month)
+        await query.edit_message_text(text_value, reply_markup=markup)
+        await query.answer()
+        return
+    if action == "day":
+        text_value, markup = build_post_day_view(parts[2])
+        await query.edit_message_text(text_value, reply_markup=markup)
+        await query.answer()
+        return
+    if action == "add":
+        day_key = parts[2]
+        if not context.user_data.get("post_draft") or not context.user_data.get("post_target_chat_id"):
+            await query.answer("Спочатку створи чернетку через /post.", show_alert=True)
+            return
+        selected = datetime.strptime(day_key, "%Y-%m-%d").date()
+        if selected < datetime.now(KYIV_TZ).date():
+            await query.answer("Не можна планувати на минулу дату.", show_alert=True)
+            return
+        context.user_data["post_schedule_date"] = day_key
+        context.user_data["waiting_for_schedule_time"] = True
+        await query.edit_message_text(
+            f"🕒 Введи час для {selected.strftime('%d.%m.%Y')} у форматі ГГ:ХХ, наприклад 14:00.\n"
+            "Час перевіряється за часовим поясом Europe/Kyiv."
+        )
+        await query.answer()
+        return
+    if action == "cancel":
+        post_id = int(parts[2])
+        day_key = parts[3]
+        with sqlite3.connect(MAP_DB) as db:
+            db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
+        text_value, markup = build_post_day_view(day_key)
+        await query.edit_message_text(text_value, reply_markup=markup)
+        await query.answer("Публікацію скасовано.")
+        return
+    if action == "cancel_tomorrow":
+        tomorrow = (datetime.now(KYIV_TZ).date() + timedelta(days=1)).isoformat()
+        with sqlite3.connect(MAP_DB) as db:
+            rows = db.execute("SELECT id, scheduled_at FROM scheduled_posts").fetchall()
+            ids = []
+            for post_id, raw_time in rows:
+                try:
+                    value = datetime.fromisoformat(raw_time)
+                    if value.tzinfo is None:
+                        value = value.replace(tzinfo=KYIV_TZ)
+                    if value.astimezone(KYIV_TZ).date().isoformat() == tomorrow:
+                        ids.append(post_id)
+                except Exception:
+                    continue
+            if ids:
+                db.executemany("DELETE FROM scheduled_posts WHERE id = ?", [(item,) for item in ids])
+        now_kyiv = datetime.now(KYIV_TZ)
+        text_value, markup = build_post_calendar(now_kyiv.year, now_kyiv.month)
+        await query.edit_message_text(
+            text_value + f"\n\n✅ Скасовано публікацій на завтра: {len(ids)}.",
+            reply_markup=markup
+        )
+        await query.answer("Розклад на завтра скасовано.")
+        return
+    if action == "finish":
+        context.user_data.pop("post_draft", None)
+        context.user_data.pop("post_target_chat_id", None)
+        context.user_data.pop("post_schedule_date", None)
+        context.user_data.pop("waiting_for_schedule_time", None)
+        admin_sessions.discard(user.id)
+        await query.edit_message_text("✅ Планування завершено. Усі збережені публікації залишаються в розкладі.")
+        await query.answer()
+        return
+    await query.answer("Невідома дія.", show_alert=True)
 
 
 async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4201,7 +4390,7 @@ async def scheduled_posts_callback(update: Update, context: ContextTypes.DEFAULT
             await query.answer("Не вдалося показати перегляд. Деталі надіслав у чат.", show_alert=True)
 
 
-async def publish_post_draft(bot, target_chat_id, draft):
+async def publish_post_draft(bot, target_chat_id, draft, delete_after_seconds=None):
     keyboard_rows = [
         [InlineKeyboardButton(item["text"], url=item["url"]) for item in row]
         for row in draft.get("keyboard", [])
@@ -4209,7 +4398,7 @@ async def publish_post_draft(bot, target_chat_id, draft):
     keyboard = InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None
 
     if draft.get("photo_file_id"):
-        await bot.send_photo(
+        sent_message = await bot.send_photo(
             chat_id=target_chat_id,
             photo=draft["photo_file_id"],
             caption=draft["text"] or None,
@@ -4218,7 +4407,7 @@ async def publish_post_draft(bot, target_chat_id, draft):
             disable_notification=True
         )
     else:
-        await bot.send_message(
+        sent_message = await bot.send_message(
             chat_id=target_chat_id,
             text=draft["text"],
             parse_mode="HTML",
@@ -4226,6 +4415,17 @@ async def publish_post_draft(bot, target_chat_id, draft):
             disable_notification=True,
             disable_web_page_preview=True
         )
+
+    if (
+        delete_after_seconds
+        and sent_message
+        and sent_message.chat
+        and sent_message.chat.id in (CHAT_ID, CHANNEL_ID)
+    ):
+        schedule_bot_message_deletion(
+            sent_message.chat.id, sent_message.message_id, delete_after_seconds
+        )
+    return sent_message
 
 
 async def scheduled_posts_worker(app):
@@ -4243,16 +4443,29 @@ async def scheduled_posts_worker(app):
 
     while True:
         try:
-            now_kyiv = datetime.utcnow() + KIEV_OFFSET
+            now_kyiv = datetime.now(KYIV_TZ)
             with sqlite3.connect(MAP_DB) as db:
                 rows = db.execute(
-                    "SELECT id, target_chat_id, payload_json FROM scheduled_posts WHERE scheduled_at <= ? ORDER BY scheduled_at LIMIT 10",
-                    (now_kyiv.isoformat(),)
+                    "SELECT id, target_chat_id, scheduled_at, payload_json FROM scheduled_posts ORDER BY scheduled_at"
                 ).fetchall()
 
-            for post_id, target_chat_id, payload_json in rows:
+            due_rows = []
+            for row in rows:
                 try:
-                    await publish_post_draft(app.bot, target_chat_id, json.loads(payload_json))
+                    stored_time = datetime.fromisoformat(row[2])
+                    if stored_time.tzinfo is None:
+                        stored_time = stored_time.replace(tzinfo=KYIV_TZ)
+                    if stored_time.astimezone(KYIV_TZ) <= now_kyiv:
+                        due_rows.append(row)
+                except Exception as time_error:
+                    print("SCHEDULED POST INVALID TIME:", row[0], repr(time_error), flush=True)
+
+            for post_id, target_chat_id, scheduled_at, payload_json in due_rows[:10]:
+                try:
+                    await publish_post_draft(
+                        app.bot, target_chat_id, json.loads(payload_json),
+                        delete_after_seconds=12 * 60 * 60
+                    )
                     with sqlite3.connect(MAP_DB) as db:
                         db.execute("DELETE FROM scheduled_posts WHERE id = ?", (post_id,))
                     print("SCHEDULED POST PUBLISHED:", post_id, target_chat_id, flush=True)
@@ -4477,6 +4690,10 @@ def main():
 
     app.add_handler(
         CallbackQueryHandler(post_when_callback, pattern=r"^post_when:")
+    )
+
+    app.add_handler(
+        CallbackQueryHandler(post_calendar_callback, pattern=r"^post_calendar:")
     )
 
     app.add_handler(
