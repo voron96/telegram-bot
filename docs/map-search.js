@@ -153,8 +153,10 @@ async function searchAddress() {
   // Початковий текст запиту не змінюємо.
   function russianStreetVariant(value) {
     let text = normalize(value);
-    if (!text || !/[ыэёъ]/u.test(text)) return '';
-    text = text.replace(/ы/g, 'і')
+    if (!text || !/[ыэёъ]/u.test(text) && !/ии$/u.test(text)) return '';
+    text = text.replace(/ии$/u, 'ії')
+      .replace(/ы/g, 'і')
+      .replace(/и/g, 'і')
       .replace(/э/g, 'е')
       .replace(/ё/g, 'йо')
       .replace(/ъ/g, '');
