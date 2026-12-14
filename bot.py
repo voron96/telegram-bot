@@ -5,7 +5,9 @@ from telegram import (
     InlineKeyboardMarkup,
     WebAppInfo,
     BotCommand,
-    BotCommandScopeChat
+    BotCommandScopeChat,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeAllGroupChats
 )
 from telegram.error import BadRequest, NetworkError
 from telegram.ext import (
@@ -3650,11 +3652,18 @@ async def post_init(app):
     global map_runner, map_bot
 
     await app.bot.delete_webhook(drop_pending_updates=True)
-    # У загальному меню команд залишаємо лише Start.
-    # /home додається окремо в особисте меню адміністратора після авторизації.
-    await app.bot.set_my_commands([
-        BotCommand("start", "Відкрити карту")
-    ])
+    # Для всіх звичайних приватних чатів і груп доступна лише /start.
+    # Адмінські команди встановлюються окремо тільки в особистому чаті після пароля.
+    public_commands = [BotCommand("start", "Відкрити карту")]
+    await app.bot.set_my_commands(public_commands)
+    await app.bot.set_my_commands(
+        public_commands,
+        scope=BotCommandScopeAllPrivateChats()
+    )
+    await app.bot.set_my_commands(
+        public_commands,
+        scope=BotCommandScopeAllGroupChats()
+    )
 
     map_bot = app.bot
 
@@ -3986,6 +3995,15 @@ async def finish_admin_mode(update, context):
 
     admin_sessions.discard(user.id)
     admin_password_wait.discard(user.id)
+
+    # Після виходу з адмінки прибираємо адмінські команди з меню / цього чату.
+    try:
+        await context.bot.set_my_commands(
+            [BotCommand("start", "Відкрити карту")],
+            scope=BotCommandScopeChat(chat_id=user.id)
+        )
+    except Exception as error:
+        print("ADMIN COMMAND MENU RESET ERROR:", repr(error), flush=True)
 
     for key in (
         "waiting_for_publication", "waiting_for_schedule_time",
